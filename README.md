@@ -273,7 +273,7 @@ deletes regular PDF files directly inside `sent/`, and optionally
 
 Right-click the bar icon, or click the pop-out button in the dropdown. The
 window is a normal movable desktop window: drag the title bar, or use
-Hyprland's usual move bindings. A default size of about 480×720 is used.
+Hyprland's usual move bindings. A default size of about 552×720 is used.
 Closing the window leaves any in-progress scan running.
 
 Failed uploads stay in the output folder. The plugin does not install a
