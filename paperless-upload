@@ -19,6 +19,7 @@
 #   paperless-upload --dry-run           list what would be uploaded
 #   paperless-upload --check             check tools, token, reachability
 #   paperless-upload --status            counts in the output, sent, duplicates
+#   paperless-upload --clear-sent        purge aged files in sent/ (and duplicates/)
 #
 # Options for --file:
 #   --title TEXT            document title
@@ -73,6 +74,26 @@ normalize_after() {
   esac
 }
 
+truthy() {
+  local v
+  v="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  case "$v" in
+    1|true|yes|on) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+retention_seconds() {
+  local v
+  v="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  case "$v" in
+    immediately|immediate|0) printf '0\n' ;;
+    1|1\ day|1\ days) printf '86400\n' ;;
+    30|30\ day|30\ days) printf '2592000\n' ;;
+    *) printf '604800\n' ;;
+  esac
+}
+
 PAPERLESS_URL="$(env_or_bar PAPERLESS_URL paperlessUrl "")"
 PAPERLESS_URL="${PAPERLESS_URL%/}"
 PAPERLESS_TOKEN_FILE="$(expand_home "$(env_or_bar PAPERLESS_TOKEN_FILE paperlessTokenFile "$HOME/.config/scansnap/paperless-token")")"
@@ -84,6 +105,10 @@ UPLOAD_TAGS="$(env_or_bar UPLOAD_TAGS paperlessTags "")"
 UPLOAD_CORRESPONDENT="$(env_or_bar UPLOAD_CORRESPONDENT paperlessCorrespondent "")"
 UPLOAD_DOCUMENT_TYPE="$(env_or_bar UPLOAD_DOCUMENT_TYPE paperlessDocumentType "")"
 AFTER_UPLOAD="$(normalize_after "$(env_or_bar AFTER_UPLOAD paperlessAfterUpload archive)")"
+AUTO_DELETE="$(env_or_bar PAPERLESS_AUTO_DELETE paperlessAutoDelete Off)"
+AUTO_CLEAR="$(env_or_bar PAPERLESS_AUTO_CLEAR paperlessAutoClear Off)"
+CLEAR_RETENTION="$(env_or_bar PAPERLESS_CLEAR_RETENTION paperlessClearRetention "7 days")"
+CLEAR_DUPLICATES="$(env_or_bar PAPERLESS_CLEAR_DUPLICATES paperlessClearDuplicates Off)"
 SETTLE_SECONDS="${SETTLE_SECONDS:-20}"
 UPLOAD_TIMEOUT="${UPLOAD_TIMEOUT:-300}"
 WAIT_FOR_TASK="${WAIT_FOR_TASK:-90}"
@@ -234,7 +259,7 @@ wait_for_task() {
     esac
   done
   log INFO "Paperless accepted the upload and is still processing it (task $task_id)."
-  UPLOAD_RESULT=ok
+  UPLOAD_RESULT=unconfirmed
 }
 
 upload_pdf() {
@@ -258,6 +283,7 @@ upload_pdf() {
       task_id="$(tr -d '"' <<<"$resp")"
       log INFO "Uploaded $base (task $task_id)."
       wait_for_task "$task_id" || true
+      if (( WAIT_FOR_TASK == 0 )); then UPLOAD_RESULT=unconfirmed; fi
       return 0 ;;
     401) log ERROR "401 Unauthorized for $base: token wrong, revoked, or the scanner user is inactive."; UPLOAD_RESULT=auth ;;
     403) log ERROR "403 Forbidden for $base: the scanners group lacks Add on Document, or a proxy blocked it."; UPLOAD_RESULT=auth ;;
@@ -282,13 +308,59 @@ move_unique() {
   printf '%s\n' "$dest"
 }
 
+want_delete() {
+  truthy "$AUTO_DELETE" || [[ "$AFTER_UPLOAD" == "delete" ]]
+}
+
 finish_local() {
-  local f="$1" dest
+  local f="$1" dest confirmed="${2:-1}"
+  if want_delete; then
+    if [[ "$confirmed" == "1" ]]; then
+      rm -f -- "$f"
+      log INFO "Deleted local copy $(basename "$f") after Paperless confirmed the document."
+      printf 'deleted %s\n' "$(basename "$f")"
+      return
+    fi
+    dest="$(move_unique "$f" "$SENT_DIR")"
+    log WARN "Paperless did not confirm processing of $(basename "$f"); archived to $dest instead of deleting."
+    printf 'archived-unconfirmed %s\n' "$(basename "$f")"
+    return
+  fi
   case "$AFTER_UPLOAD" in
-    delete) rm -f -- "$f"; log INFO "Deleted local copy $(basename "$f") after upload." ;;
-    keep)   log INFO "Left $(basename "$f") in place (--after keep)." ;;
-    *)      dest="$(move_unique "$f" "$SENT_DIR")"; log INFO "Moved to $dest" ;;
+    keep)   log INFO "Left $(basename "$f") in place (--after keep)."
+            printf 'kept %s\n' "$(basename "$f")" ;;
+    *)      dest="$(move_unique "$f" "$SENT_DIR")"; log INFO "Moved to $dest"
+            printf 'archived %s\n' "$(basename "$f")" ;;
   esac
+}
+
+# Only delete regular files directly inside sent/ or duplicates/. Never touch
+# the top-level output folder or anything outside those two directories.
+clear_one_dir() {
+  local dir="$1" max_age="$2" now f age real_dir real_f
+  [[ -d "$dir" && ! -L "$dir" ]] || return 0
+  real_dir="$(realpath -e -- "$dir")" || return 0
+  now="$(date +%s)"
+  while IFS= read -r -d '' f; do
+    [[ -f "$f" && ! -L "$f" ]] || continue
+    real_f="$(realpath -e -- "$f")" || continue
+    [[ "$(dirname -- "$real_f")" == "$real_dir" ]] || continue
+    age=$(( now - $(stat -c %Y "$f") ))
+    if (( age >= max_age )); then
+      rm -f -- "$f"
+      log INFO "Cleared $(basename "$f") from $(basename "$dir")/."
+    fi
+  done < <(find "$dir" -maxdepth 1 -type f -iname '*.pdf' -print0)
+}
+
+maybe_clear_sent() {
+  truthy "$AUTO_CLEAR" || return 0
+  local max_age
+  max_age="$(retention_seconds "$CLEAR_RETENTION")"
+  clear_one_dir "$SENT_DIR" "$max_age"
+  if truthy "$CLEAR_DUPLICATES"; then
+    clear_one_dir "$DUP_DIR" "$max_age"
+  fi
 }
 
 is_complete_pdf() {
@@ -319,7 +391,8 @@ while (( $# )); do
     --correspondent) [[ $# -ge 2 ]] || { echo "--correspondent needs a name" >&2; exit 1; }; UPLOAD_CORRESPONDENT="$2"; shift ;;
     --document-type) [[ $# -ge 2 ]] || { echo "--document-type needs a name" >&2; exit 1; }; UPLOAD_DOCUMENT_TYPE="$2"; shift ;;
     --after) [[ $# -ge 2 ]] || { echo "--after needs archive, delete or keep" >&2; exit 1; }; AFTER_UPLOAD="$(normalize_after "$2")"; shift ;;
-    -h|--help) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --clear-sent) MODE=clear ;;
+    -h|--help) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 1 ;;
   esac
   shift
@@ -328,6 +401,15 @@ case "$AFTER_UPLOAD" in archive|delete|keep) ;; *) echo "AFTER_UPLOAD/--after mu
 
 mkdir -p "$STATE_DIR"
 touch "$LOG_FILE"
+
+if truthy "$AUTO_DELETE"; then
+  AFTER_UPLOAD=delete
+fi
+
+if [[ "$MODE" == "clear" ]]; then
+  maybe_clear_sent
+  exit 0
+fi
 
 if [[ "$MODE" == "status" ]]; then
   for d in "$SCAN_OUTPUT_DIR" "$SENT_DIR" "$DUP_DIR"; do
@@ -385,10 +467,20 @@ if [[ "$MODE" == "file" ]]; then
   UPLOAD_RESULT=""
   upload_pdf "$FILE" "$TITLE" || true
   case "$UPLOAD_RESULT" in
-    ok) finish_local "$FILE"; attempt_clear "$key"; exit 0 ;;
+    ok) finish_local "$FILE" 1; attempt_clear "$key"; maybe_clear_sent; exit 0 ;;
+    unconfirmed) finish_local "$FILE" 0; attempt_clear "$key"; maybe_clear_sent; exit 0 ;;
     duplicate)
-      dest="$(move_unique "$FILE" "$DUP_DIR")"; attempt_clear "$key"
-      log WARN "Moved to $dest (already in Paperless)."
+      if want_delete; then
+        rm -f -- "$FILE"
+        log WARN "Deleted $(basename "$FILE"); Paperless already has this document."
+        printf 'deleted %s\n' "$(basename "$FILE")"
+      else
+        dest="$(move_unique "$FILE" "$DUP_DIR")"
+        log WARN "Moved to $dest (already in Paperless)."
+        printf 'duplicate %s\n' "$(basename "$FILE")"
+      fi
+      attempt_clear "$key"
+      maybe_clear_sent
       exit 0 ;;
     *)
       log ERROR "Upload of $(basename "$FILE") failed; left in place for retry."
@@ -451,12 +543,20 @@ for f in "${todo[@]}"; do
   upload_pdf "$f" || true
   case "$UPLOAD_RESULT" in
     ok)
-      finish_local "$f"
+      finish_local "$f" 1
+      attempt_clear "$key" ;;
+    unconfirmed)
+      finish_local "$f" 0
       attempt_clear "$key" ;;
     duplicate)
-      dest="$(move_unique "$f" "$DUP_DIR")"
-      attempt_clear "$key"
-      log WARN "Moved to $dest (already in Paperless; delete it if that is right)." ;;
+      if want_delete; then
+        rm -f -- "$f"
+        log WARN "Deleted $(basename "$f"); Paperless already has this document."
+      else
+        dest="$(move_unique "$f" "$DUP_DIR")"
+        log WARN "Moved to $dest (already in Paperless; delete it if that is right)."
+      fi
+      attempt_clear "$key" ;;
     auth)
       failed=1
       log ERROR "Stopping this run; fix the token or permissions, then retry."
@@ -468,5 +568,6 @@ for f in "${todo[@]}"; do
   esac
 done
 
+maybe_clear_sent
 (( failed )) && exit 3
 exit 0

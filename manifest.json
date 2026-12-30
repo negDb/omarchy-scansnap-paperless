@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.negdb.scansnap-paperless",
   "name": "ScanSnap + Paperless",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "author": "negDb, based on ScanSnap by Todd A. Wood",
   "license": "MIT",
   "homepage": "https://github.com/negDb/omarchy-scansnap-paperless",
@@ -31,7 +31,11 @@
       "paperlessTags": "",
       "paperlessCorrespondent": "",
       "paperlessDocumentType": "",
-      "paperlessAfterUpload": "Archive to sent folder"
+      "paperlessAfterUpload": "Archive to sent folder",
+      "paperlessAutoDelete": "Off",
+      "paperlessAutoClear": "Off",
+      "paperlessClearRetention": "7 days",
+      "paperlessClearDuplicates": "Off"
     },
     "schema": [
       { "key": "outputDir", "type": "path", "label": "Save scans to", "defaultValue": "~/Documents/ScanSnap" },
@@ -47,7 +51,11 @@
       { "key": "paperlessTags", "type": "string", "label": "Paperless tags", "defaultValue": "", "description": "Optional comma-separated tag names, resolved to ids at upload time." },
       { "key": "paperlessCorrespondent", "type": "string", "label": "Paperless correspondent", "defaultValue": "", "description": "Optional correspondent name, resolved to an id at upload time." },
       { "key": "paperlessDocumentType", "type": "string", "label": "Paperless document type", "defaultValue": "", "description": "Optional document type name, resolved to an id at upload time." },
-      { "key": "paperlessAfterUpload", "type": "enum", "label": "After Paperless upload", "options": ["Archive to sent folder", "Delete"], "defaultValue": "Archive to sent folder", "description": "Archive moves the PDF to a sent/ subfolder after Paperless accepts it. Delete removes the local copy only after Paperless accepts the file. Failed uploads stay in the scans folder." }
+      { "key": "paperlessAfterUpload", "type": "enum", "label": "After Paperless upload", "options": ["Archive to sent folder", "Delete"], "defaultValue": "Archive to sent folder", "description": "Archive moves the PDF to a sent/ subfolder after Paperless accepts it. Delete removes the local copy only after Paperless accepts the file. Failed uploads stay in the scans folder." },
+      { "key": "paperlessAutoDelete", "type": "enum", "label": "Auto-delete after sending", "options": ["Off", "On"], "defaultValue": "Off", "description": "Delete the local PDF only after Paperless reports consumption SUCCESS, or a duplicate already in Paperless. If confirmation times out, the file is archived to sent/ instead." },
+      { "key": "paperlessAutoClear", "type": "enum", "label": "Auto-clear sent folder", "options": ["Off", "On"], "defaultValue": "Off", "description": "Purge aged files already in sent/. Never touches unsent scans in the output folder." },
+      { "key": "paperlessClearRetention", "type": "enum", "label": "Keep sent files", "options": ["Immediately", "1 day", "7 days", "30 days"], "defaultValue": "7 days", "description": "How long files stay in sent/ before auto-clear removes them." },
+      { "key": "paperlessClearDuplicates", "type": "enum", "label": "Also clear duplicates folder", "options": ["Off", "On"], "defaultValue": "Off", "description": "When auto-clear is on, also purge aged files in duplicates/." }
     ]
   }
 }

@@ -101,6 +101,10 @@ run_uploader() {
     UPLOAD_CORRESPONDENT="${UPLOAD_CORRESPONDENT:-}" \
     UPLOAD_DOCUMENT_TYPE="${UPLOAD_DOCUMENT_TYPE:-}" \
     AFTER_UPLOAD="${AFTER_UPLOAD:-archive}" \
+    PAPERLESS_AUTO_DELETE="${PAPERLESS_AUTO_DELETE:-Off}" \
+    PAPERLESS_AUTO_CLEAR="${PAPERLESS_AUTO_CLEAR:-Off}" \
+    PAPERLESS_CLEAR_RETENTION="${PAPERLESS_CLEAR_RETENTION:-7 days}" \
+    PAPERLESS_CLEAR_DUPLICATES="${PAPERLESS_CLEAR_DUPLICATES:-Off}" \
     "$UPLOADER" "$@" >"$WORKDIR/stdout" 2>"$WORKDIR/stderr" || rc=$?
   echo "$rc"
 }
@@ -260,6 +264,63 @@ LOCK_WAIT=5
 # --- --check ----------------------------------------------------------------
 rc="$(run_uploader --check)"
 assert_eq "$rc" "0" "--check succeeds against the mock server"
+
+# --- delete waits for SUCCESS; timeout archives instead ---------------------
+stop_mock
+start_mock MOCK_TASK_STATUS=PENDING
+AFTER_UPLOAD="delete"
+WAIT_FOR_TASK=2
+make_pdf "$OUT_DIR/timeout.pdf"
+rc="$(run_uploader --file "$OUT_DIR/timeout.pdf")"
+assert_eq "$rc" "0" "unconfirmed delete still exits 0 after archive fallback"
+assert_missing "$OUT_DIR/timeout.pdf" "unconfirmed delete does not leave the file in the top folder"
+assert_file "$OUT_DIR/sent/timeout.pdf" "unconfirmed delete archives to sent/ instead of deleting"
+out="$(cat "$WORKDIR/stdout")"
+assert_contains "$out" "archived-unconfirmed" "unconfirmed delete reports the archive fallback"
+AFTER_UPLOAD="archive"
+WAIT_FOR_TASK=5
+
+# WAIT_FOR_TASK=0 must not delete
+stop_mock
+start_mock
+AFTER_UPLOAD="delete"
+WAIT_FOR_TASK=0
+make_pdf "$OUT_DIR/nowait.pdf"
+rc="$(run_uploader --file "$OUT_DIR/nowait.pdf")"
+assert_eq "$rc" "0" "delete with no task wait exits 0"
+assert_file "$OUT_DIR/sent/nowait.pdf" "delete with no task wait archives instead of deleting"
+AFTER_UPLOAD="archive"
+WAIT_FOR_TASK=5
+
+# --- auto-clear retention ---------------------------------------------------
+mkdir -p "$OUT_DIR/sent" "$OUT_DIR/duplicates"
+make_pdf "$OUT_DIR/keep-unsent.pdf"
+make_pdf "$OUT_DIR/sent/old.pdf"
+make_pdf "$OUT_DIR/sent/fresh.pdf"
+make_pdf "$OUT_DIR/duplicates/old-dup.pdf"
+touch -d '10 days ago' "$OUT_DIR/sent/old.pdf" "$OUT_DIR/duplicates/old-dup.pdf"
+PAPERLESS_AUTO_CLEAR=On
+PAPERLESS_CLEAR_RETENTION="7 days"
+PAPERLESS_CLEAR_DUPLICATES=Off
+rc="$(run_uploader --clear-sent)"
+assert_eq "$rc" "0" "--clear-sent exits 0"
+assert_missing "$OUT_DIR/sent/old.pdf" "auto-clear removes sent files older than the retention"
+assert_file "$OUT_DIR/sent/fresh.pdf" "auto-clear keeps recent sent files"
+assert_file "$OUT_DIR/keep-unsent.pdf" "auto-clear never touches unsent files in the output folder"
+assert_file "$OUT_DIR/duplicates/old-dup.pdf" "auto-clear leaves duplicates/ unless that option is on"
+
+PAPERLESS_CLEAR_DUPLICATES=On
+rc="$(run_uploader --clear-sent)"
+assert_eq "$rc" "0" "--clear-sent with duplicates exits 0"
+assert_missing "$OUT_DIR/duplicates/old-dup.pdf" "auto-clear can purge aged files in duplicates/"
+assert_file "$OUT_DIR/keep-unsent.pdf" "clearing duplicates still leaves the top-level output folder alone"
+
+PAPERLESS_AUTO_CLEAR=Off
+PAPERLESS_CLEAR_DUPLICATES=Off
+make_pdf "$OUT_DIR/sent/stay.pdf"
+touch -d '40 days ago' "$OUT_DIR/sent/stay.pdf"
+rc="$(run_uploader --clear-sent)"
+assert_file "$OUT_DIR/sent/stay.pdf" "auto-clear Off leaves sent files in place"
 
 echo
 echo "$PASS passed, $FAIL failed"
