@@ -104,7 +104,7 @@ Removing the plugin leaves your scans and the thumbnail cache (`~/.cache/scansna
 | After Paperless upload | Archive to sent folder |
 | Auto-delete after sending | Off |
 | Auto-clear sent folder | Off |
-| Keep sent files | 7 days |
+| Keep sent files (days) | 7 days |
 | Also clear duplicates folder | Off |
 
 Sides, colour and quality chosen in the panel last until the shell restarts; the settings
@@ -263,6 +263,8 @@ omarchy bar set io.github.negdb.scansnap-paperless paperlessClearDuplicates Off
 ```
 
 `paperlessClearRetention` is `Immediately`, `1 day`, `7 days`, or `30 days`.
+The panel shows those choices as **Now**, **1**, **7**, and **30** under
+**Keep sent files (days)**.
 Auto-clear runs after each upload and when the panel or window opens. It only
 deletes regular PDF files directly inside `sent/`, and optionally
 `duplicates/`. It never touches unsent scans in the top-level output folder.

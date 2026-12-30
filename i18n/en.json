@@ -74,12 +74,12 @@
   "paperless": "PAPERLESS",
   "autoDelete": "Auto-delete after sending",
   "autoClear": "Auto-clear sent folder",
-  "clearRetention": "Keep sent files",
+  "clearRetention": "Keep sent files (days)",
   "clearDuplicates": "Also clear duplicates folder",
   "retainNow": "Now",
-  "retain1": "1d",
-  "retain7": "7d",
-  "retain30": "30d",
+  "retain1": "1",
+  "retain7": "7",
+  "retain30": "30",
   "on": "On",
   "off": "Off"
 }
