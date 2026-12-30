@@ -23,6 +23,7 @@ Panel {
   readonly property string home: Quickshell.env("HOME") || ""
   readonly property string script: String(Qt.resolvedUrl("scansnap")).replace(/^file:\/\//, "")
   readonly property string uploader: String(Qt.resolvedUrl("paperless-upload")).replace(/^file:\/\//, "")
+  readonly property string buttonScript: String(Qt.resolvedUrl("scan-button")).replace(/^file:\/\//, "")
 
   // ------------------------------------------------------------ settings
   readonly property string outputDir: {
@@ -66,6 +67,13 @@ Panel {
     var v = String(setting("paperlessClearDuplicates", "Off")).trim().toLowerCase()
     return v === "on" || v === "true" || v === "1" || v === "yes"
   }
+  readonly property bool scanButtonOn: {
+    var v = String(setting("scanButtonEnabled", "Off")).trim().toLowerCase()
+    return v === "on" || v === "true" || v === "1" || v === "yes"
+  }
+  function setScanButton(on) {
+    Quickshell.execDetached(["omarchy", "bar", "set", root.moduleName, "scanButtonEnabled", on ? "On" : "Off"])
+  }
   function setPaperlessAutoDelete(on) {
     Quickshell.execDetached(["omarchy", "bar", "set", root.moduleName, "paperlessAutoDelete", on ? "On" : "Off"])
     Quickshell.execDetached(["omarchy", "bar", "set", root.moduleName, "paperlessAfterUpload", on ? "Delete" : "Archive to sent folder"])
@@ -106,9 +114,19 @@ Panel {
 
   // ------------------------------------------------------------ state
   property string scannerName: ""     // e.g. "ScanSnap S1500"
+  property string scannerDevice: ""   // e.g. "fujitsu:ScanSnap iX500:3871"
   property bool scannerChecked: false
   property string missingTools: ""
   property bool hasArranger: false
+  property bool scanButtonUnsupported: false
+  property bool buttonSeenIdle: false
+  property string buttonLast: ""
+  property string buttonLastResult: ""
+  property int buttonFailCount: 0
+  property int buttonPollMs: 1000
+  property double buttonPollStarted: 0
+  property double buttonPressMs: 0
+  property bool pendingScan: false
 
   property string phase: "idle"      // idle | scanning | processing | ocr | saved | error | cancelled
   property int pageCount: 0
@@ -124,6 +142,13 @@ Panel {
 
   readonly property bool busy: phase === "scanning" || phase === "processing" || phase === "ocr"
   readonly property bool ready: scannerName !== "" && missingTools === ""
+  // Green "Ready to scan" (and the brief Saved/Cancelled lines). Sensor polling
+  // runs only in this state: never while missing, warning, busy, or in error.
+  readonly property bool scanButtonWatch: scanButtonOn && !scanButtonUnsupported
+    && scannerChecked && scannerName !== "" && missingTools === ""
+    && !busy && !scanProc.running && phase !== "error"
+  readonly property bool scanButtonSeek: scanButtonOn && scannerChecked && scannerName === ""
+    && !busy && !scanProc.running
 
   readonly property color good: "#7fb77e"
   readonly property color bad: Commons.Color.urgent
@@ -183,9 +208,52 @@ Panel {
   }
 
   function checkScanner() {
-    if (busy) return
+    if (busy || scanProc.running || buttonProc.running) return
     if (!toolsProc.running) toolsProc.running = true
     if (!listProc.running) listProc.running = true
+  }
+  function markScannerGone() {
+    scannerName = ""
+    scannerDevice = ""
+    scannerChecked = true
+    scanButtonUnsupported = false
+    buttonSeenIdle = false
+    buttonLast = ""
+    buttonFailCount = 0
+  }
+  function pollScanButton() {
+    if (!scanButtonWatch || buttonProc.running || scanProc.running || listProc.running || pendingScan) return
+    buttonLastResult = ""
+    buttonPollStarted = Date.now()
+    buttonProc.command = scannerDevice !== "" ? ["bash", root.buttonScript, scannerDevice] : ["bash", root.buttonScript]
+    buttonProc.running = true
+    buttonKillTimer.restart()
+  }
+  function handleScanButtonResult(result) {
+    buttonLastResult = result
+    if (result === "gone") { markScannerGone(); return }
+    if (result === "unsupported") { scanButtonUnsupported = true; return }
+    if (result !== "idle" && result !== "pressed") {
+      buttonFailCount += 1
+      if (buttonFailCount >= 3) markScannerGone()
+      return
+    }
+    buttonFailCount = 0
+    var elapsed = Date.now() - buttonPollStarted
+    buttonPollMs = elapsed > 800 ? 2000 : 1000
+    if (!scanButtonWatch) return
+    if (!buttonSeenIdle) {
+      if (result === "idle") buttonSeenIdle = true
+      buttonLast = result
+      return
+    }
+    var rising = result === "pressed" && buttonLast !== "pressed"
+    buttonLast = result
+    if (!rising) return
+    if (uploadProc.running || uploadQueue.length > 0) return
+    if (Date.now() - buttonPressMs < 1500) return
+    buttonPressMs = Date.now()
+    startScan()
   }
   function refreshRecent() { if (!recentProc.running) recentProc.running = true }
 
@@ -199,6 +267,17 @@ Panel {
 
   function startScan() {
     if (busy || scanProc.running) return   // a cancelled scan may still be shutting down
+    if (buttonProc.running) {             // never open the device while a sensor poll is in flight
+      pendingScan = true
+      buttonProc.signal(15)
+      buttonKillTimer.restart()
+      return
+    }
+    beginScan()
+  }
+  function beginScan() {
+    pendingScan = false
+    if (busy || scanProc.running) return
     phase = "scanning"; pageCount = 0; message = ""; phaseMs = Date.now()
     scanProc.command = scanArgs()
     scanProc.running = true
@@ -361,16 +440,73 @@ Panel {
       waitForEnd: true
       onStreamFinished: {
         var name = ""
+        var device = ""
         var lines = String(text || "").split("\n")
         for (var i = 0; i < lines.length && i < 50; i++) {
-          var m = lines[i].match(/^device `fujitsu:([^:']{1,64})/)
-          if (m) { name = m[1]; break }
+          var m = lines[i].match(/^device `(fujitsu:[^']{1,120})'/)
+          if (!m) continue
+          device = m[1]
+          var n = device.match(/^fujitsu:([^:]{1,64})/)
+          name = n ? n[1] : ""
+          break
         }
-        root.scannerName = name
+        if (device !== root.scannerDevice) root.scanButtonUnsupported = false
         root.scannerChecked = true
+        if (device === "") root.markScannerGone()
+        else {
+          root.scannerDevice = device
+          root.scannerName = name
+        }
       }
     }
-    onExited: function(code) { if (code !== 0) root.scannerChecked = true }
+    onExited: function(code) {
+      if (code !== 0) root.markScannerGone()
+    }
+  }
+
+  Process {
+    id: buttonProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.buttonLastResult = String(text || "").trim()
+    }
+    onExited: function(code) {
+      buttonKillTimer.stop()
+      var result = root.buttonLastResult
+      if (root.pendingScan) { root.beginScan(); return }
+      if (!root.scanButtonWatch) return
+      if (result === "") result = code === 0 ? "" : "gone"
+      root.handleScanButtonResult(result)
+    }
+  }
+  Timer {
+    id: buttonTimer
+    interval: root.buttonPollMs
+    running: root.scanButtonWatch && !root.pendingScan
+    repeat: true
+    onTriggered: root.pollScanButton()
+  }
+  Timer {
+    id: buttonKillTimer
+    interval: 8000
+    onTriggered: if (buttonProc.running) buttonProc.signal(15)
+  }
+  Timer {
+    interval: 15000
+    running: root.scanButtonSeek
+    repeat: true
+    onTriggered: root.checkScanner()
+  }
+  onScanButtonWatchChanged: {
+    if (scanButtonWatch) {
+      buttonSeenIdle = false
+      buttonLast = ""
+      buttonFailCount = 0
+      buttonPollMs = 1000
+      Qt.callLater(root.pollScanButton)
+    } else if (buttonProc.running && !pendingScan) {
+      buttonProc.signal(15)
+    }
   }
 
   Process {
@@ -451,7 +587,7 @@ Panel {
   // Settle "Saved" / "Scan failed" back to the ready line after a while.
   Timer {
     interval: 15000
-    running: root.phase === "saved" || root.phase === "cancelled"
+    running: root.phase === "saved" || root.phase === "cancelled" || root.phase === "error"
     onTriggered: root.phase = "idle"
   }
   onOutputDirChanged: refreshRecent()

@@ -10,6 +10,7 @@ scanners, with the clean-up ScanSnap Manager does on Windows:
 - one searchable PDF per batch (OCR with tesseract), named like ScanSnap Manager
   (`YYYY_MM_DD_HH_MM_SS.pdf`)
 - optional upload of each finished PDF to a Paperless-ngx server (off by default)
+- optional capture of the scanner's hardware Scan button (off by default)
 
 The panel has a **Scan** button with sides, colour and quality choices, and your most
 recent scans with thumbnails: click one to open it, or edit its pages in
@@ -18,7 +19,9 @@ bleed-through pages). The trash button moves a scan to the desktop Trash, after 
 confirmation. Middle-click the bar icon to scan straight away. Right-click the
 bar icon, or use the pop-out button in the panel, to open the same controls in
 a standalone window. Closing that window does not stop a scan that is already
-running. Left-click still opens the bar dropdown.
+running. Left-click still opens the bar dropdown. With **Scan button starts scan**
+turned on, the physical Scan button on a ScanSnap starts the same scan while the
+scanner is found and ready, including when the panel is closed.
 
 ## Requirements
 
@@ -74,7 +77,8 @@ Setting keys: `outputDir`, `sides`, `color`, `resolution`, `afterScan`,
 `ocrLanguage`, `recentCount`, `paperlessEnabled`, `paperlessUrl`,
 `paperlessTokenFile`, `paperlessTags`, `paperlessCorrespondent`,
 `paperlessDocumentType`, `paperlessAfterUpload`, `paperlessAutoDelete`,
-`paperlessAutoClear`, `paperlessClearRetention`, `paperlessClearDuplicates`.
+`paperlessAutoClear`, `paperlessClearRetention`, `paperlessClearDuplicates`,
+`scanButtonEnabled`.
 
 ## Remove
 
@@ -106,6 +110,7 @@ Removing the plugin leaves your scans and the thumbnail cache (`~/.cache/scansna
 | Auto-clear sent folder | Off |
 | Keep sent files (days) | 7 days |
 | Also clear duplicates folder | Off |
+| Scan button starts scan | Off |
 
 Sides, colour and quality chosen in the panel last until the shell restarts; the settings
 are the defaults. The panel's THEN choice (view, arrange or nothing) is saved.
@@ -126,6 +131,7 @@ Omarchy keeps these settings in `~/.config/omarchy/shell.json`. The panel sets
 ```
 omarchy bar set io.github.negdb.scansnap-paperless outputDir ~/Scans
 omarchy bar set io.github.negdb.scansnap-paperless ocrLanguage eng+deu
+omarchy bar set io.github.negdb.scansnap-paperless scanButtonEnabled On
 ```
 
 ## Privacy and limits
@@ -166,6 +172,60 @@ when `omarchy` is available. Without the bar, set `SCANSNAP_PAPERLESS=On` and
 the `PAPERLESS_URL` / `PAPERLESS_TOKEN_FILE` environment variables (see below).
 The panel runs `scansnap -P` and starts the upload itself so it can notify you
 from the exit code.
+
+## Scan button
+
+This is optional and **off by default**. Turn it on in the panel (**Scan button
+starts scan**) or with:
+
+```bash
+omarchy bar set io.github.negdb.scansnap-paperless scanButtonEnabled On
+```
+
+SANE's `fujitsu` backend exposes the iX500 Scan button as a read-only hardware
+sensor, `--scan`. The plugin reads that sensor with `scanimage -A` about once a
+second. A press starts the same job as the panel **Scan** button: current sides,
+colour, quality, OCR language, after-scan action, and Paperless upload /
+auto-delete settings.
+
+The watcher lives in the always-loaded panel controller, so it works with the
+dropdown closed, open, or popped out. It runs only while the scanner state is
+**Ready to scan** (the green state):
+
+- Scanner not found, missing tools, scan failed, or a scan in progress: polling
+  stops completely. No sensor reads and no device opens for the button.
+- A scan never starts while a sensor poll still has the device open. The poll
+  is stopped first, then `scanimage` scans.
+- A press is ignored while a Paperless upload is running.
+- The first reading after polling starts only arms the watcher, so a button
+  that is still held or latched does not start a second scan. Later presses
+  are edge-detected and debounced.
+- If a sensor read is slow, the interval backs off to two seconds.
+- If the scanner sleeps, the lid closes, or the device disappears, the plugin
+  falls back to **Scanner not found** and stops the watcher. While the setting
+  is on and the scanner is missing, the plugin rechecks `scanimage -L` every
+  15 seconds so the watcher can resume when the scanner returns. That presence
+  check does not read the Scan button.
+
+Fujitsu hardware and the SANE backend usually hold a Scan press for a short
+time, so a one-second poll can still see a tap. Confirm that on the real iX500.
+
+### Hardware checks
+
+These need a real ScanSnap iX500 (or another `fujitsu:` device that exposes
+`--scan`):
+
+1. `scanimage -L` shows `fujitsu:ScanSnap iX500:…`.
+2. `scanimage -d 'fujitsu:ScanSnap iX500:…' -A` lists `--scan[=(yes|no)] [no] [hardware]`.
+3. Pressing Scan changes that value to `[yes]`, and it returns to `[no]` after release.
+4. A short tap is still visible on the next one-second poll.
+5. With the setting on and the panel closed, Scan starts a scan using the current panel settings.
+6. The same press works with the dropdown open and with the pop-out window open.
+7. Closing the lid or letting the scanner sleep changes the state to **Scanner not found** and stops polling (`scanimage -L` no longer lists the device, or the sensor read fails).
+8. Opening the lid / waking the scanner brings **Ready to scan** back and polling resumes without opening the panel.
+9. A press during a scan is ignored and does not start a second scan.
+10. Polling stops before the scan opens the device; the scan itself still completes.
+11. If the device stays listed in power-save, confirm whether `--scan` still reports presses or whether the plugin should treat `--power-save` as not ready.
 
 ## Paperless-ngx upload
 
@@ -327,10 +387,12 @@ systemctl --user daemon-reload
 | Upload succeeds but you cannot see the document | API uploads are owned by `scanner`. Clear the owner with a workflow, or view as that user. |
 | File moved to `duplicates/` | Paperless already has this file. Delete the local copy if that is right. |
 | `--check` fails | Read `~/.local/state/scansnap/upload.log`. The token is never written there. |
+| Scan button does nothing | Turn **Scan button starts scan** on. The status line must be **Ready to scan**. Confirm `scanimage -A` shows `--scan`. A press during a scan or Paperless upload is ignored. |
+| Scan button stops after sleep | Open the lid and wait for **Ready to scan**. The watcher stays off while the scanner is missing. |
 
 ## License
 
 MIT. Original ScanSnap plugin by Todd A. Wood
 ([tawman/omarchy-scansnap](https://github.com/tawman/omarchy-scansnap)).
-This fork adds optional Paperless-ngx upload and uses the plugin id
-`io.github.negdb.scansnap-paperless`.
+This fork adds optional Paperless-ngx upload, optional Scan-button capture, and
+uses the plugin id `io.github.negdb.scansnap-paperless`.

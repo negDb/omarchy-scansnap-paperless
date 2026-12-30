@@ -141,6 +141,22 @@ Item {
       }
     }
 
+    Row {
+      width: parent.width
+      spacing: Style.space(8)
+      Label {
+        width: parent.width - scanButtonBtn.width - parent.spacing
+        anchors.verticalCenter: parent.verticalCenter
+        text: strings ? strings.t("scanButton") : "Scan button starts scan"
+        wrapMode: Text.WordWrap
+      }
+      Button {
+        id: scanButtonBtn
+        text: host && host.scanButtonOn ? (strings ? strings.t("on") : "On") : (strings ? strings.t("off") : "Off")
+        onClicked: if (host) host.setScanButton(!host.scanButtonOn)
+      }
+    }
+
     Column {
       width: parent.width
       spacing: Style.space(8)
