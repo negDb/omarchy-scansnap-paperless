@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# scan-button — read the Fujitsu ScanSnap / fi-series Scan button sensor once.
+# Prints one word: idle, pressed, gone, or unsupported.
+# Does not start a scan. scanimage -A lists options, including hardware sensors.
+#
+#   scan-button                         find the first fujitsu: device, then read --scan
+#   scan-button 'fujitsu:…'             read --scan on that device
+#
+# Exit: 0 idle/pressed, 1 bad arguments, 2 gone/timeout, 3 no --scan sensor.
+set -euo pipefail
+
+list_seconds=${SCAN_BUTTON_LIST_SECONDS:-8}
+read_seconds=${SCAN_BUTTON_READ_SECONDS:-5}
+
+say() { printf '%s\n' "$1"; }
+
+gone() { say gone; exit 2; }
+
+valid_device() {
+  [[ $1 =~ ^fujitsu:[^[:cntrl:]\'\`\$\\\;\|\&\<\>\(\)]{1,120}$ ]]
+}
+
+# run_out SECONDS OUTFILE CMD...
+run_out() {
+  local secs=$1 out=$2
+  shift 2
+  timeout --kill-after=2 "$secs" "$@" >"$out" 2>/dev/null
+}
+
+find_device() {
+  local list dev
+  list=$(mktemp "${TMPDIR:-/tmp}/scan-button-L.XXXXXX")
+  if ! run_out "$list_seconds" "$list" scanimage -L; then
+    rm -f -- "$list"
+    return 2
+  fi
+  # scanimage -L: device `fujitsu:ScanSnap iX500:3871' is a FUJITSU ScanSnap iX500 scanner
+  dev=$(sed -n "s/^device \`\(fujitsu:[^']*\)'.*/\1/p;T;q" "$list")
+  rm -f -- "$list"
+  [[ -n $dev ]] || return 2
+  valid_device "$dev" || return 2
+  printf '%s\n' "$dev"
+}
+
+read_sensor() {
+  local dev=$1 out line
+  out=$(mktemp "${TMPDIR:-/tmp}/scan-button-A.XXXXXX")
+  if ! run_out "$read_seconds" "$out" scanimage -d "$dev" -A; then
+    rm -f -- "$out"
+    gone
+  fi
+  line=$(grep -E -- '^[[:space:]]*--scan(\[|=|[[:space:]])' "$out" | head -n 1 || true)
+  rm -f -- "$out"
+  [[ -n $line ]] || { say unsupported; exit 3; }
+  if [[ $line == *'[yes]'* ]]; then say pressed; exit 0; fi
+  if [[ $line == *'[no]'* ]]; then say idle; exit 0; fi
+  say unsupported
+  exit 3
+}
+
+device=${1:-}
+if [[ $# -gt 1 ]]; then
+  echo "scan-button: usage: scan-button [fujitsu:DEVICE]" >&2
+  exit 1
+fi
+if [[ -n $device ]]; then
+  valid_device "$device" || { echo "scan-button: invalid device" >&2; exit 1; }
+else
+  command -v scanimage >/dev/null || gone
+  device=$(find_device) || gone
+fi
+command -v scanimage >/dev/null || gone
+read_sensor "$device"

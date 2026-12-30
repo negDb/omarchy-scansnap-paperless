@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.negdb.scansnap-paperless",
   "name": "ScanSnap + Paperless",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "author": "negDb, based on ScanSnap by Todd A. Wood",
   "license": "MIT",
   "homepage": "https://github.com/negDb/omarchy-scansnap-paperless",
@@ -35,7 +35,8 @@
       "paperlessAutoDelete": "Off",
       "paperlessAutoClear": "Off",
       "paperlessClearRetention": "7 days",
-      "paperlessClearDuplicates": "Off"
+      "paperlessClearDuplicates": "Off",
+      "scanButtonEnabled": "Off"
     },
     "schema": [
       { "key": "outputDir", "type": "path", "label": "Save scans to", "defaultValue": "~/Documents/ScanSnap" },
@@ -55,7 +56,8 @@
       { "key": "paperlessAutoDelete", "type": "enum", "label": "Auto-delete after sending", "options": ["Off", "On"], "defaultValue": "Off", "description": "Delete the local PDF only after Paperless reports consumption SUCCESS, or a duplicate already in Paperless. If confirmation times out, the file is archived to sent/ instead." },
       { "key": "paperlessAutoClear", "type": "enum", "label": "Auto-clear sent folder", "options": ["Off", "On"], "defaultValue": "Off", "description": "Purge aged files already in sent/. Never touches unsent scans in the output folder." },
       { "key": "paperlessClearRetention", "type": "enum", "label": "Keep sent files", "options": ["Immediately", "1 day", "7 days", "30 days"], "defaultValue": "7 days", "description": "How long files stay in sent/ before auto-clear removes them." },
-      { "key": "paperlessClearDuplicates", "type": "enum", "label": "Also clear duplicates folder", "options": ["Off", "On"], "defaultValue": "Off", "description": "When auto-clear is on, also purge aged files in duplicates/." }
+      { "key": "paperlessClearDuplicates", "type": "enum", "label": "Also clear duplicates folder", "options": ["Off", "On"], "defaultValue": "Off", "description": "When auto-clear is on, also purge aged files in duplicates/." },
+      { "key": "scanButtonEnabled", "type": "enum", "label": "Scan button starts scan", "options": ["Off", "On"], "defaultValue": "Off", "description": "When the scanner is found and ready, poll the hardware Scan button and start a scan with the current panel settings. Off by default. Polling stops whenever the scanner is missing, busy, or in an error state." }
     ]
   }
 }

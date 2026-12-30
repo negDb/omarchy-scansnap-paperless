@@ -81,5 +81,6 @@
   "retain7": "7",
   "retain30": "30",
   "on": "On",
-  "off": "Off"
+  "off": "Off",
+  "scanButton": "Scan button starts scan"
 }
