@@ -1,4 +1,4 @@
-# ScanSnap for Omarchy
+# ScanSnap + Paperless for Omarchy
 
 One-button document scanning from the Omarchy bar for Fujitsu ScanSnap and fi-series
 scanners, with the clean-up ScanSnap Manager does on Windows:
@@ -30,19 +30,52 @@ works with SANE's built-in `fujitsu` backend; no firmware or extra driver is nee
 
 ## Install
 
-The plugin id stays `io.github.tawman.scansnap`, so this fork installs in place of
-the upstream plugin. If the upstream plugin is already installed, remove it first
-(your scans are kept):
+This fork uses its own plugin id, `io.github.negdb.scansnap-paperless`, so it
+can sit beside Todd A. Wood's original ScanSnap plugin
+(`io.github.tawman.scansnap`).
+
+```bash
+omarchy plugin add https://github.com/negDb/omarchy-scansnap-paperless.git --enable
+```
+
+## Migrating from io.github.tawman.scansnap
+
+Settings live on the bar widget id. After you switch plugins, re-apply them
+with the new id. Your scans and the token file are left in place.
 
 ```bash
 omarchy plugin remove io.github.tawman.scansnap
 omarchy plugin add https://github.com/negDb/omarchy-scansnap-paperless.git --enable
 ```
 
+Then set the keys you care about:
+
+```bash
+omarchy bar set io.github.negdb.scansnap-paperless outputDir ~/Documents/ScanSnap
+omarchy bar set io.github.negdb.scansnap-paperless sides "Both sides"
+omarchy bar set io.github.negdb.scansnap-paperless color Auto
+omarchy bar set io.github.negdb.scansnap-paperless resolution "300 dpi"
+omarchy bar set io.github.negdb.scansnap-paperless afterScan "Open in viewer"
+omarchy bar set io.github.negdb.scansnap-paperless ocrLanguage eng
+omarchy bar set io.github.negdb.scansnap-paperless recentCount 6
+omarchy bar set io.github.negdb.scansnap-paperless paperlessUrl https://paperless.example.com
+omarchy bar set io.github.negdb.scansnap-paperless paperlessTokenFile ~/.config/scansnap/paperless-token
+omarchy bar set io.github.negdb.scansnap-paperless paperlessTags Inbox
+omarchy bar set io.github.negdb.scansnap-paperless paperlessCorrespondent ""
+omarchy bar set io.github.negdb.scansnap-paperless paperlessDocumentType ""
+omarchy bar set io.github.negdb.scansnap-paperless paperlessAfterUpload "Archive to sent folder"
+omarchy bar set io.github.negdb.scansnap-paperless paperlessEnabled On
+```
+
+Setting keys: `outputDir`, `sides`, `color`, `resolution`, `afterScan`,
+`ocrLanguage`, `recentCount`, `paperlessEnabled`, `paperlessUrl`,
+`paperlessTokenFile`, `paperlessTags`, `paperlessCorrespondent`,
+`paperlessDocumentType`, `paperlessAfterUpload`.
+
 ## Remove
 
 ```bash
-omarchy plugin remove io.github.tawman.scansnap
+omarchy plugin remove io.github.negdb.scansnap-paperless
 ```
 
 Removing the plugin leaves your scans and the thumbnail cache (`~/.cache/scansnap`) in place.
@@ -83,8 +116,8 @@ Omarchy keeps these settings in `~/.config/omarchy/shell.json`. The panel sets
 "After a scan" itself; change the others from a terminal:
 
 ```
-omarchy bar set io.github.tawman.scansnap outputDir ~/Scans
-omarchy bar set io.github.tawman.scansnap ocrLanguage eng+deu
+omarchy bar set io.github.negdb.scansnap-paperless outputDir ~/Scans
+omarchy bar set io.github.negdb.scansnap-paperless ocrLanguage eng+deu
 ```
 
 ## Privacy and limits
@@ -174,13 +207,13 @@ owner on API uploads from that user.
 ### Turn upload on
 
 ```bash
-omarchy bar set io.github.tawman.scansnap paperlessUrl https://paperless.example.com
-omarchy bar set io.github.tawman.scansnap paperlessTokenFile ~/.config/scansnap/paperless-token
-omarchy bar set io.github.tawman.scansnap paperlessTags Inbox
-omarchy bar set io.github.tawman.scansnap paperlessCorrespondent ""
-omarchy bar set io.github.tawman.scansnap paperlessDocumentType ""
-omarchy bar set io.github.tawman.scansnap paperlessAfterUpload "Archive to sent folder"
-omarchy bar set io.github.tawman.scansnap paperlessEnabled On
+omarchy bar set io.github.negdb.scansnap-paperless paperlessUrl https://paperless.example.com
+omarchy bar set io.github.negdb.scansnap-paperless paperlessTokenFile ~/.config/scansnap/paperless-token
+omarchy bar set io.github.negdb.scansnap-paperless paperlessTags Inbox
+omarchy bar set io.github.negdb.scansnap-paperless paperlessCorrespondent ""
+omarchy bar set io.github.negdb.scansnap-paperless paperlessDocumentType ""
+omarchy bar set io.github.negdb.scansnap-paperless paperlessAfterUpload "Archive to sent folder"
+omarchy bar set io.github.negdb.scansnap-paperless paperlessEnabled On
 ```
 
 Tags, correspondent and document type are names. The uploader looks each name
@@ -190,7 +223,7 @@ scanner user, is skipped and the file is still uploaded.
 Check the setup without scanning:
 
 ```bash
-~/.config/omarchy/plugins/io.github.tawman.scansnap/paperless-upload --check
+~/.config/omarchy/plugins/io.github.negdb.scansnap-paperless/paperless-upload --check
 ```
 
 ### After a successful upload
@@ -210,7 +243,7 @@ Failed uploads stay in the output folder. The plugin does not install a
 retry service. You can retry by hand:
 
 ```bash
-~/.config/omarchy/plugins/io.github.tawman.scansnap/paperless-upload
+~/.config/omarchy/plugins/io.github.negdb.scansnap-paperless/paperless-upload
 ```
 
 ### Optional systemd user units
@@ -220,7 +253,7 @@ installed with the plugin. Enable them only if you want a safety net when the
 panel is closed or an upload failed:
 
 ```bash
-plugin=~/.config/omarchy/plugins/io.github.tawman.scansnap
+plugin=~/.config/omarchy/plugins/io.github.negdb.scansnap-paperless
 mkdir -p ~/.config/systemd/user ~/Documents/ScanSnap
 install -m 644 "$plugin/systemd/scansnap-paperless.service" \
   "$plugin/systemd/scansnap-paperless.path" \
@@ -260,4 +293,7 @@ systemctl --user daemon-reload
 
 ## License
 
-MIT
+MIT. Original ScanSnap plugin by Todd A. Wood
+([tawman/omarchy-scansnap](https://github.com/tawman/omarchy-scansnap)).
+This fork adds optional Paperless-ngx upload and uses the plugin id
+`io.github.negdb.scansnap-paperless`.

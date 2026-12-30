@@ -1,6 +1,6 @@
 [Unit]
 Description=Upload new ScanSnap PDFs to Paperless-ngx
-Documentation=file://%h/.config/omarchy/plugins/io.github.tawman.scansnap/README.md
+Documentation=file://%h/.config/omarchy/plugins/io.github.negdb.scansnap-paperless/README.md
 # Don't hammer a dead network: at most 5 starts in 10 minutes.
 StartLimitIntervalSec=600
 StartLimitBurst=5
@@ -9,6 +9,6 @@ StartLimitBurst=5
 Type=oneshot
 # Optional safety net. The plugin already uploads after each scan; this retries
 # anything left in the output folder. Not installed automatically.
-ExecStart=%h/.config/omarchy/plugins/io.github.tawman.scansnap/paperless-upload
+ExecStart=%h/.config/omarchy/plugins/io.github.negdb.scansnap-paperless/paperless-upload
 TimeoutStartSec=1800
 Nice=10

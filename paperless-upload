@@ -34,7 +34,7 @@
 set -euo pipefail
 umask 077
 
-PLUGIN_ID="io.github.tawman.scansnap"
+PLUGIN_ID="io.github.negdb.scansnap-paperless"
 
 expand_home() {
   local p="$1"

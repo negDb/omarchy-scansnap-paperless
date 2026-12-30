@@ -1,5 +1,5 @@
 {
-  "title": "SCANSNAP",
+  "title": "SCANSNAP + PAPERLESS",
   "ready": "Ready to scan",
   "checking": "Looking for the scanner…",
   "noScanner": "Scanner not found",
@@ -51,7 +51,7 @@
     "one": "%1 hour ago",
     "other": "%1 hours ago"
   },
-  "tooltip": "ScanSnap: %1",
+  "tooltip": "ScanSnap + Paperless: %1",
   "tooltipIdle": "Scan a document",
   "middleClickHint": "Middle-click: scan with these settings",
   "afterScan": "THEN",
