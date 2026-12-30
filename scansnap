@@ -170,7 +170,7 @@ emit() { ((progress)) && printf '@%s\n' "$*" || true; }
 say() { ((progress)) || echo "$*"; }
 note() {
   say "$*"
-  ((quiet)) || { command -v notify-send >/dev/null && notify-send -a scansnap "ScanSnap" "$*"; } || true
+  ((quiet)) || { command -v notify-send >/dev/null && notify-send -a scansnap "ScanSnap + Paperless" "$*"; } || true
 }
 fail() { emit "error $*"; note "$*"; exit 1; }
 
@@ -178,7 +178,7 @@ fail() { emit "error $*"; note "$*"; exit 1; }
 paperless_enabled() {
   local v=${SCANSNAP_PAPERLESS:-}
   if [[ -z $v ]] && command -v omarchy >/dev/null; then
-    v=$(omarchy bar get io.github.tawman.scansnap paperlessEnabled 2>/dev/null || true)
+    v=$(omarchy bar get io.github.negdb.scansnap-paperless paperlessEnabled 2>/dev/null || true)
   fi
   case ${v,,} in
     1|true|yes|on) return 0 ;;
@@ -187,7 +187,7 @@ paperless_enabled() {
 }
 paperless_note() {
   say "$*"
-  ((quiet)) || { command -v notify-send >/dev/null && notify-send -a scansnap "ScanSnap" "$*"; } || true
+  ((quiet)) || { command -v notify-send >/dev/null && notify-send -a scansnap "ScanSnap + Paperless" "$*"; } || true
 }
 # Background upload so a slow Paperless server never holds up the scan.
 # Skipped under -P: the panel starts the same helper and reports the exit code.

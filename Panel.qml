@@ -11,7 +11,7 @@ import qs.Ui
 // and everything read back (file names, scanner messages) is shown as plain text.
 Panel {
   id: root
-  moduleName: "io.github.tawman.scansnap"
+  moduleName: "io.github.negdb.scansnap-paperless"
   manageIpc: false
 
   property var anchorItem: null
@@ -226,7 +226,7 @@ Panel {
     uploadProc.running = true
   }
   function notifyUpload(text) {
-    Quickshell.execDetached(["notify-send", "-a", "ScanSnap", "ScanSnap", root.plain(text)])
+    Quickshell.execDetached(["notify-send", "-a", "ScanSnap + Paperless", "ScanSnap + Paperless", root.plain(text)])
   }
 
   function openFile(path) { Quickshell.execDetached(["xdg-open", path]) }
@@ -251,7 +251,7 @@ Panel {
   Process {
     id: trashProc
     onExited: function(code) {
-      if (code !== 0) Quickshell.execDetached(["notify-send", "-a", "ScanSnap", "ScanSnap", strings.t("deleteFailed")])
+      if (code !== 0) Quickshell.execDetached(["notify-send", "-a", "ScanSnap + Paperless", "ScanSnap + Paperless", strings.t("deleteFailed")])
       root.refreshRecent()
     }
   }
@@ -322,7 +322,7 @@ Panel {
         root.phaseMs = Date.now()
       }
       if (root.phase === "error" && !root.opened)
-        Quickshell.execDetached(["notify-send", "-a", "ScanSnap", "ScanSnap", root.plain(root.message)])
+        Quickshell.execDetached(["notify-send", "-a", "ScanSnap + Paperless", "ScanSnap + Paperless", root.plain(root.message)])
       if (root.phase === "error") root.checkScanner()
     }
   }
