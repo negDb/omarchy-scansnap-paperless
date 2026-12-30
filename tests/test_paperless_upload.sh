@@ -177,6 +177,34 @@ assert_eq "$rc" "0" "delete-after-upload success exits 0"
 assert_missing "$OUT_DIR/del.pdf" "delete-after-upload removes the local copy after accept"
 AFTER_UPLOAD="archive"
 
+# --- Paperless 3.x lowercase task status ------------------------------------
+stop_mock
+start_mock MOCK_API_SHAPE=3 MOCK_TASK_STATUS=success
+AFTER_UPLOAD="delete"
+make_pdf "$OUT_DIR/v3.pdf"
+rc="$(run_uploader --file "$OUT_DIR/v3.pdf")"
+assert_eq "$rc" "0" "Paperless 3.x success status confirms the upload"
+assert_missing "$OUT_DIR/v3.pdf" "Paperless 3.x success deletes the local copy when auto-delete is on"
+assert_missing "$OUT_DIR/sent/v3.pdf" "Paperless 3.x success does not fall back to sent/"
+log="$(cat "$STATE_DIR/upload.log" 2>/dev/null || true)"
+assert_contains "$log" "document id 4058" "Paperless 3.x document id is read from result_data/related_document_ids"
+
+stop_mock
+start_mock MOCK_API_SHAPE=3 MOCK_TASK_STATUS=failure MOCK_TASK_RESULT="duplicate document detected"
+AFTER_UPLOAD="archive"
+make_pdf "$OUT_DIR/v3dup.pdf"
+rc="$(run_uploader --file "$OUT_DIR/v3dup.pdf")"
+assert_eq "$rc" "0" "Paperless 3.x duplicate failure is treated as handled"
+assert_file "$OUT_DIR/duplicates/v3dup.pdf" "Paperless 3.x duplicate moves the file to duplicates/"
+
+stop_mock
+start_mock MOCK_API_SHAPE=3 MOCK_TASK_STATUS=failure MOCK_TASK_RESULT="OCR failed"
+make_pdf "$OUT_DIR/v3fail.pdf"
+rc="$(run_uploader --file "$OUT_DIR/v3fail.pdf")"
+assert_eq "$rc" "3" "Paperless 3.x failure exits 3"
+assert_file "$OUT_DIR/v3fail.pdf" "Paperless 3.x failure leaves the PDF in place"
+AFTER_UPLOAD="archive"
+
 # --- HTTP 500 leaves the file ----------------------------------------------
 stop_mock
 start_mock MOCK_POST_STATUS=500 MOCK_POST_BODY='{"detail":"boom"}'

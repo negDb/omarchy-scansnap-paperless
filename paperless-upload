@@ -235,21 +235,40 @@ resolve_tags() {
 }
 
 UPLOAD_RESULT=""
+# Paperless 2.x returns a bare array and uppercase status/result/related_document.
+# Paperless 3.x returns {results:[...]} with lowercase status, result_data, and
+# related_document_ids. Read either shape.
+task_json() {
+  jq -c '
+    if type=="array" then .[0]
+    elif type=="object" and (.results|type)=="array" then .results[0]
+    else .
+    end // empty
+  ' <<<"$1" 2>/dev/null || true
+}
 wait_for_task() {
-  local task_id="$1" waited=0 resp status msg
+  local task_id="$1" waited=0 resp task status msg doc
   [[ "$WAIT_FOR_TASK" =~ ^[0-9]+$ ]] || WAIT_FOR_TASK=90
   if (( WAIT_FOR_TASK == 0 )); then UPLOAD_RESULT=ok; return 0; fi
   while (( waited < WAIT_FOR_TASK )); do
     sleep 1
     waited=$((waited + 1))
     resp="$(api_curl "$PAPERLESS_URL/api/tasks/?task_id=$task_id" || true)"
-    status="$(jq -r 'if type=="array" then .[0].status elif .results then .results[0].status else .status end // empty' <<<"$resp" 2>/dev/null || true)"
+    task="$(task_json "$resp")"
+    [[ -n "$task" && "$task" != "null" ]] || continue
+    status="$(jq -r '.status // empty | tostring | ascii_downcase' <<<"$task" 2>/dev/null || true)"
     case "$status" in
-      SUCCESS|SUCCESSFUL)
-        log INFO "Paperless finished processing (document id $(jq -r 'if type=="array" then .[0].related_document elif .results then .results[0].related_document else .related_document end // "?"' <<<"$resp" 2>/dev/null || echo '?'))."
+      success|successful)
+        doc="$(jq -r '.related_document_ids[0] // .result_data.document_id // .related_document // "?"' <<<"$task" 2>/dev/null || echo '?')"
+        log INFO "Paperless finished processing (document id $doc)."
         UPLOAD_RESULT=ok; return 0 ;;
-      FAILURE|FAILED)
-        msg="$(jq -r 'if type=="array" then .[0].result elif .results then .results[0].result else .result end // empty' <<<"$resp" 2>/dev/null || true)"
+      failure|failed|revoked)
+        msg="$(jq -r '
+          if .result_data == null then (.result // empty)
+          elif (.result_data|type)=="string" then .result_data
+          else (.result_data.error // .result_data.message // .result_data.detail // .result // (.result_data|tostring))
+          end
+        ' <<<"$task" 2>/dev/null || true)"
         if grep -qi 'duplicate' <<<"$msg"; then
           log WARN "Paperless says this file is a duplicate: $msg"
           UPLOAD_RESULT=duplicate; return 0
