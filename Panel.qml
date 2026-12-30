@@ -22,6 +22,7 @@ Panel {
 
   readonly property string home: Quickshell.env("HOME") || ""
   readonly property string script: String(Qt.resolvedUrl("scansnap")).replace(/^file:\/\//, "")
+  readonly property string uploader: String(Qt.resolvedUrl("paperless-upload")).replace(/^file:\/\//, "")
 
   // ------------------------------------------------------------ settings
   readonly property string outputDir: {
@@ -35,6 +36,20 @@ Panel {
     return /^[a-z_]{3,8}(\+[a-z_]{3,8})*$/.test(v) ? v : "eng"
   }
   readonly property int recentCount: Math.max(3, Math.min(12, parseInt(setting("recentCount", 6), 10) || 6))
+  readonly property bool paperlessOn: {
+    var v = String(setting("paperlessEnabled", "Off")).trim().toLowerCase()
+    return v === "on" || v === "true" || v === "1" || v === "yes"
+  }
+  readonly property string paperlessUrl: String(setting("paperlessUrl", "")).trim().replace(/\/+$/, "")
+  readonly property string paperlessTokenFile: {
+    var v = String(setting("paperlessTokenFile", "~/.config/scansnap/paperless-token")).trim()
+    if (v === "" || v.length > 512 || /[\n\r\t]/.test(v)) v = "~/.config/scansnap/paperless-token"
+    return v.replace(/^~(?=\/|$)/, home)
+  }
+  readonly property string paperlessTags: String(setting("paperlessTags", "")).trim()
+  readonly property string paperlessCorrespondent: String(setting("paperlessCorrespondent", "")).trim()
+  readonly property string paperlessDocumentType: String(setting("paperlessDocumentType", "")).trim()
+  readonly property string paperlessAfterUpload: String(setting("paperlessAfterUpload", "Archive to sent folder")) === "Delete" ? "delete" : "archive"
   // "After a scan" is chosen in the panel and saved to the bar settings, so it sticks.
   property string afterChoice: ""
   readonly property var afterLabels: ({ "viewer": "Open in viewer", "arranger": "Open in PDF Arranger", "none": "Do nothing" })
@@ -70,6 +85,8 @@ Panel {
   property double phaseMs: 0
   property var recent: []
   property double nowMs: Date.now()
+  property var uploadQueue: []
+  property string uploadingPath: ""
 
   readonly property bool busy: phase === "scanning" || phase === "processing" || phase === "ocr"
   readonly property bool ready: scannerName !== "" && missingTools === ""
@@ -182,6 +199,34 @@ Panel {
     refreshRecent()
     if (root.afterScan === "arranger" && root.hasArranger) Quickshell.execDetached(["pdfarranger", path])
     else if (root.afterScan !== "none") Quickshell.execDetached(["xdg-open", path])
+    if (root.paperlessOn) enqueueUpload(path)
+  }
+
+  function enqueueUpload(path) {
+    if (path.indexOf(root.outputDir + "/") !== 0) return
+    uploadQueue = uploadQueue.concat([path])
+    pumpUpload()
+  }
+  function pumpUpload() {
+    if (uploadProc.running || uploadQueue.length === 0) return
+    var path = uploadQueue[0]
+    uploadQueue = uploadQueue.slice(1)
+    uploadingPath = path
+    uploadProc.command = [
+      "env",
+      "PAPERLESS_URL=" + root.paperlessUrl,
+      "PAPERLESS_TOKEN_FILE=" + root.paperlessTokenFile,
+      "SCAN_OUTPUT_DIR=" + root.outputDir,
+      "UPLOAD_TAGS=" + root.paperlessTags,
+      "UPLOAD_CORRESPONDENT=" + root.paperlessCorrespondent,
+      "UPLOAD_DOCUMENT_TYPE=" + root.paperlessDocumentType,
+      "AFTER_UPLOAD=" + root.paperlessAfterUpload,
+      "bash", root.uploader, "--file", path
+    ]
+    uploadProc.running = true
+  }
+  function notifyUpload(text) {
+    Quickshell.execDetached(["notify-send", "-a", "ScanSnap", "ScanSnap", root.plain(text)])
   }
 
   function openFile(path) { Quickshell.execDetached(["xdg-open", path]) }
@@ -279,6 +324,20 @@ Panel {
       if (root.phase === "error" && !root.opened)
         Quickshell.execDetached(["notify-send", "-a", "ScanSnap", "ScanSnap", root.plain(root.message)])
       if (root.phase === "error") root.checkScanner()
+    }
+  }
+
+  Process {
+    id: uploadProc
+    onExited: function(code) {
+      var name = root.baseName(root.uploadingPath)
+      if (code === 0) root.notifyUpload(strings.t("paperlessUploaded").arg(name))
+      else if (code === 4) root.notifyUpload(strings.t("paperlessBusy").arg(name))
+      else if (code === 1) root.notifyUpload(strings.t("paperlessConfig"))
+      else root.notifyUpload(strings.t("paperlessFailed").arg(name))
+      root.uploadingPath = ""
+      root.refreshRecent()
+      root.pumpUpload()
     }
   }
 
