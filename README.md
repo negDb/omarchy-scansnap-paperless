@@ -78,7 +78,7 @@ Setting keys: `outputDir`, `sides`, `color`, `resolution`, `afterScan`,
 `paperlessTokenFile`, `paperlessTags`, `paperlessCorrespondent`,
 `paperlessDocumentType`, `paperlessAfterUpload`, `paperlessAutoDelete`,
 `paperlessAutoClear`, `paperlessClearRetention`, `paperlessClearDuplicates`,
-`scanButtonEnabled`.
+`scanButtonEnabled`, `paperSize`, `multifeed`, `skipBlankPages`.
 
 ## Remove
 
@@ -111,9 +111,12 @@ Removing the plugin leaves your scans and the thumbnail cache (`~/.cache/scansna
 | Keep sent files (days) | 7 days |
 | Also clear duplicates folder | Off |
 | Scan button starts scan | Off |
+| Paper size | Auto |
+| Multifeed | Stop |
+| Skip blank pages | Off |
 
 Sides, colour and quality chosen in the panel last until the shell restarts; the settings
-are the defaults. The panel's THEN choice (view, arrange or nothing) is saved.
+are the defaults. The panel's THEN choice, paper size, multifeed and skip-blank choices are saved.
 
 If the scans folder is on a separate drive whose top folder belongs to root, the
 desktop can't create that drive's Trash folder and the trash button reports an error.
@@ -126,12 +129,16 @@ sudo install -d -m 700 -o $USER -g $USER /mnt/yourdrive/.Trash-$(id -u)
 ## Changing settings
 
 Omarchy keeps these settings in `~/.config/omarchy/shell.json`. The panel sets
-"After a scan" itself; change the others from a terminal:
+"After a scan", paper size, multifeed and skip blank pages itself; change the
+others from a terminal:
 
 ```
 omarchy bar set io.github.negdb.scansnap-paperless outputDir ~/Scans
 omarchy bar set io.github.negdb.scansnap-paperless ocrLanguage eng+deu
 omarchy bar set io.github.negdb.scansnap-paperless scanButtonEnabled On
+omarchy bar set io.github.negdb.scansnap-paperless paperSize Auto
+omarchy bar set io.github.negdb.scansnap-paperless multifeed Stop
+omarchy bar set io.github.negdb.scansnap-paperless skipBlankPages Off
 ```
 
 ## Privacy and limits
@@ -172,6 +179,45 @@ when `omarchy` is available. Without the bar, set `SCANSNAP_PAPERLESS=On` and
 the `PAPERLESS_URL` / `PAPERLESS_TOKEN_FILE` environment variables (see below).
 The panel runs `scansnap -P` and starts the upload itself so it can notify you
 from the exit code.
+
+## Paper size and multifeed
+
+The scanner is asked only for options that `scanimage -A` reports for that
+device. The option list is cached per device under `~/.cache/scansnap/options`.
+
+On the iX500, with colour, 300 dpi and duplex, the choices produce these
+`scanimage` arguments (the script also adds `--format=pnm --batch=… --batch-print`):
+
+| Choice | Extra `scanimage` arguments |
+|---|---|
+| Paper **Auto** (default) | `--page-width 215.872 --page-height 876.695 -y 876.695 --ald=yes --swcrop=yes` |
+| Paper **Letter** | `--page-width 215.872 --page-height 279.364 -y 279.364 --ald=yes --swcrop=yes` |
+| Paper **Legal** | `--page-width 215.872 --page-height 355.6 -y 355.6 --ald=yes --swcrop=yes` |
+| Multifeed **Stop** (default) | no `--df-action` (same abort-on-double-feed behaviour as before) |
+| Multifeed **Continue** | `--df-action Continue --df-thickness=yes --df-length=yes` |
+| Multifeed **Off** | `--df-action Continue --df-thickness=no --df-length=no --df-skew=no` |
+| Skip blank **Off** (default) | `--swskip=1` |
+| Skip blank **On** | `--swskip=5` |
+
+Auto raises the page height to the device maximum so legal and other long pages
+are not cut off at 11 inches. `--ald=yes` asks the scanner to stop at the real
+lower edge. `--swcrop=yes` stays on as a fallback if automatic length detection
+leaves extra blank paper. Each PDF page keeps the image size that comes back
+from the scanner.
+
+The fujitsu backend leaves double-feed detection at the scanner default until
+`--df-action` is set. **Stop** therefore passes no double-feed options.
+**Continue** turns detection on and tells the scanner to keep feeding.
+**Off** also uses Continue, and turns the thickness and length checks off, so a
+page with a removed staple or an uneven length does not abort the batch. If the
+backend still reports a jam while Continue or Off is selected, the script
+resumes the batch at the next page.
+
+```bash
+omarchy bar set io.github.negdb.scansnap-paperless paperSize Auto
+omarchy bar set io.github.negdb.scansnap-paperless multifeed Continue
+omarchy bar set io.github.negdb.scansnap-paperless skipBlankPages Off
+```
 
 ## Scan button
 
@@ -389,6 +435,8 @@ systemctl --user daemon-reload
 | `--check` fails | Read `~/.local/state/scansnap/upload.log`. The token is never written there. |
 | Scan button does nothing | Turn **Scan button starts scan** on. The status line must be **Ready to scan**. Confirm `scanimage -A` shows `--scan`. A press during a scan or Paperless upload is ignored. |
 | Scan button stops after sleep | Open the lid and wait for **Ready to scan**. The watcher stays off while the scanner is missing. |
+| Legal paper stops at 11 inches | Leave **Paper size** on **Auto**, or choose **Legal**. |
+| Scan stops on a double feed | Set **Multifeed** to **Continue**, or **Off** for pages with uneven thickness or length. |
 
 ## License
 
