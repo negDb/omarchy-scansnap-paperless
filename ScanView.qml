@@ -182,17 +182,18 @@ Item {
         spacing: Style.space(8)
         visible: host && host.paperlessAutoClear
         Label {
-          width: parent.width * 0.42
+          width: parent.width * 0.48
           anchors.verticalCenter: parent.verticalCenter
-          text: strings ? strings.t("clearRetention") : "Keep sent files"
+          text: strings ? strings.t("clearRetention") : "Keep sent files (days)"
+          wrapMode: Text.WordWrap
         }
         ButtonGroup {
-          width: parent.width * 0.58
+          width: parent.width * 0.52
           options: [
             { value: "Immediately", label: strings ? strings.t("retainNow") : "Now" },
-            { value: "1 day", label: strings ? strings.t("retain1") : "1 day" },
-            { value: "7 days", label: strings ? strings.t("retain7") : "7 days" },
-            { value: "30 days", label: strings ? strings.t("retain30") : "30 days" }
+            { value: "1 day", label: strings ? strings.t("retain1") : "1" },
+            { value: "7 days", label: strings ? strings.t("retain7") : "7" },
+            { value: "30 days", label: strings ? strings.t("retain30") : "30" }
           ]
           value: host ? host.paperlessClearRetention : "7 days"
           onChanged: function(v) { if (host) host.setPaperlessClearRetention(v) }
