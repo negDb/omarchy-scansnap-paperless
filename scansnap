@@ -208,9 +208,16 @@ maybe_paperless_upload() {
   done
   (
     rc=0
-    "$uploader" --file "$pdf" >/dev/null || rc=$?
+    status="$("$uploader" --file "$pdf" 2>/dev/null)" || rc=$?
     case $rc in
-      0) paperless_note "Uploaded $(basename -- "$pdf") to Paperless" ;;
+      0)
+        if [[ $status == archived-unconfirmed* ]]; then
+          paperless_note "Paperless accepted $(basename -- "$pdf") but did not confirm processing; archived to sent/ instead of deleting"
+        elif [[ $status == deleted* ]]; then
+          paperless_note "Uploaded $(basename -- "$pdf") to Paperless and deleted the local copy"
+        else
+          paperless_note "Uploaded $(basename -- "$pdf") to Paperless"
+        fi ;;
       4) paperless_note "Paperless upload busy; $(basename -- "$pdf") left in place for retry" ;;
       1) paperless_note "Paperless upload is not configured correctly; scan kept" ;;
       *) paperless_note "Paperless upload failed; $(basename -- "$pdf") kept for retry" ;;

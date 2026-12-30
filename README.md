@@ -15,7 +15,10 @@ The panel has a **Scan** button with sides, colour and quality choices, and your
 recent scans with thumbnails: click one to open it, or edit its pages in
 [PDF Arranger](https://github.com/pdfarranger/pdfarranger) (handy for deleting
 bleed-through pages). The trash button moves a scan to the desktop Trash, after a
-confirmation. Middle-click the bar icon to scan straight away.
+confirmation. Middle-click the bar icon to scan straight away. Right-click the
+bar icon, or use the pop-out button in the panel, to open the same controls in
+a standalone window. Closing that window does not stop a scan that is already
+running. Left-click still opens the bar dropdown.
 
 ## Requirements
 
@@ -70,7 +73,8 @@ omarchy bar set io.github.negdb.scansnap-paperless paperlessEnabled On
 Setting keys: `outputDir`, `sides`, `color`, `resolution`, `afterScan`,
 `ocrLanguage`, `recentCount`, `paperlessEnabled`, `paperlessUrl`,
 `paperlessTokenFile`, `paperlessTags`, `paperlessCorrespondent`,
-`paperlessDocumentType`, `paperlessAfterUpload`.
+`paperlessDocumentType`, `paperlessAfterUpload`, `paperlessAutoDelete`,
+`paperlessAutoClear`, `paperlessClearRetention`, `paperlessClearDuplicates`.
 
 ## Remove
 
@@ -98,6 +102,10 @@ Removing the plugin leaves your scans and the thumbnail cache (`~/.cache/scansna
 | Paperless correspondent | (empty) |
 | Paperless document type | (empty) |
 | After Paperless upload | Archive to sent folder |
+| Auto-delete after sending | Off |
+| Auto-clear sent folder | Off |
+| Keep sent files | 7 days |
+| Also clear duplicates folder | Off |
 
 Sides, colour and quality chosen in the panel last until the shell restarts; the settings
 are the defaults. The panel's THEN choice (view, arrange or nothing) is saved.
@@ -230,14 +238,41 @@ Check the setup without scanning:
 
 | Result | Local file |
 |---|---|
-| Paperless accepts the PDF | Moved to `sent/` under the scans folder (default), or deleted if you chose Delete |
-| Paperless reports a duplicate | Moved to `duplicates/` |
+| Paperless reports consumption SUCCESS | Moved to `sent/` (default), or deleted if auto-delete is on |
+| Paperless reports a duplicate | Moved to `duplicates/`, or deleted if auto-delete is on |
+| Upload accepted but processing is not confirmed | Archived to `sent/` even if auto-delete is on |
 | Upload fails | Left in the scans folder |
 
-Delete runs only after Paperless has accepted the file. Archive is the safer
+Auto-delete removes the local copy only after Paperless reports the
+consumption task SUCCESS, or a duplicate already in Paperless. If the wait
+times out or processing is not confirmed, the file is archived to `sent/`
+instead of deleted, and the notification and log say so. Archive is the safer
 choice for papers you may need again. Subfolders are never uploaded, so
 archived files are not sent twice. The recent-scans list still shows PDFs in
 `sent/` and `duplicates/`.
+
+### Auto-clear sent scans
+
+Both cleanup switches default to Off. The panel has the same toggles.
+
+```bash
+omarchy bar set io.github.negdb.scansnap-paperless paperlessAutoDelete On
+omarchy bar set io.github.negdb.scansnap-paperless paperlessAutoClear On
+omarchy bar set io.github.negdb.scansnap-paperless paperlessClearRetention "7 days"
+omarchy bar set io.github.negdb.scansnap-paperless paperlessClearDuplicates Off
+```
+
+`paperlessClearRetention` is `Immediately`, `1 day`, `7 days`, or `30 days`.
+Auto-clear runs after each upload and when the panel or window opens. It only
+deletes regular PDF files directly inside `sent/`, and optionally
+`duplicates/`. It never touches unsent scans in the top-level output folder.
+
+### Pop-out window
+
+Right-click the bar icon, or click the pop-out button in the dropdown. The
+window is a normal movable desktop window: drag the title bar, or use
+Hyprland's usual move bindings. A default size of about 480×720 is used.
+Closing the window leaves any in-progress scan running.
 
 Failed uploads stay in the output folder. The plugin does not install a
 retry service. You can retry by hand:

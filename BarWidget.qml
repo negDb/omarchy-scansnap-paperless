@@ -21,9 +21,12 @@ BarWidget {
   function togglePanel() {
     if (panelLoader.item && panelLoader.item.toggle) panelLoader.item.toggle()
   }
+  function popOut() {
+    if (panelLoader.item && panelLoader.item.popOut) panelLoader.item.popOut()
+  }
 
   // Shape contract for the bar's panel routing (same as omarchy.weather).
-  readonly property bool opened: panelLoader.item ? panelLoader.item.opened === true : false
+  readonly property bool opened: panelLoader.item ? (panelLoader.item.opened === true || panelLoader.item.windowOpen === true) : false
   function open() { if (panelLoader.item && panelLoader.item.openFromHotkey) panelLoader.item.openFromHotkey() }
   function close() { if (panelLoader.item && panelLoader.item.close) panelLoader.item.close() }
   readonly property bool popoutSwitchClosing: panelLoader.item ? panelLoader.item.popoutSwitchClosing === true : false
@@ -60,6 +63,7 @@ BarWidget {
 
     onPressed: function(b) {
       if (b === Qt.MiddleButton) { if (root.scanner) root.scanner.startScan() }
+      else if (b === Qt.RightButton) root.popOut()
       else root.togglePanel()
     }
   }

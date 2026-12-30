@@ -50,6 +50,38 @@ Panel {
   readonly property string paperlessCorrespondent: String(setting("paperlessCorrespondent", "")).trim()
   readonly property string paperlessDocumentType: String(setting("paperlessDocumentType", "")).trim()
   readonly property string paperlessAfterUpload: String(setting("paperlessAfterUpload", "Archive to sent folder")) === "Delete" ? "delete" : "archive"
+  readonly property bool paperlessAutoDelete: {
+    var v = String(setting("paperlessAutoDelete", "Off")).trim().toLowerCase()
+    return v === "on" || v === "true" || v === "1" || v === "yes" || paperlessAfterUpload === "delete"
+  }
+  readonly property bool paperlessAutoClear: {
+    var v = String(setting("paperlessAutoClear", "Off")).trim().toLowerCase()
+    return v === "on" || v === "true" || v === "1" || v === "yes"
+  }
+  readonly property string paperlessClearRetention: {
+    var v = String(setting("paperlessClearRetention", "7 days")).trim()
+    return (v === "Immediately" || v === "1 day" || v === "7 days" || v === "30 days") ? v : "7 days"
+  }
+  readonly property bool paperlessClearDuplicates: {
+    var v = String(setting("paperlessClearDuplicates", "Off")).trim().toLowerCase()
+    return v === "on" || v === "true" || v === "1" || v === "yes"
+  }
+  function setPaperlessAutoDelete(on) {
+    Quickshell.execDetached(["omarchy", "bar", "set", root.moduleName, "paperlessAutoDelete", on ? "On" : "Off"])
+    Quickshell.execDetached(["omarchy", "bar", "set", root.moduleName, "paperlessAfterUpload", on ? "Delete" : "Archive to sent folder"])
+  }
+  function setPaperlessAutoClear(on) {
+    Quickshell.execDetached(["omarchy", "bar", "set", root.moduleName, "paperlessAutoClear", on ? "On" : "Off"])
+    if (on) clearSent()
+  }
+  function setPaperlessClearRetention(v) {
+    Quickshell.execDetached(["omarchy", "bar", "set", root.moduleName, "paperlessClearRetention", v])
+    Qt.callLater(root.clearSent)
+  }
+  function setPaperlessClearDuplicates(on) {
+    Quickshell.execDetached(["omarchy", "bar", "set", root.moduleName, "paperlessClearDuplicates", on ? "On" : "Off"])
+    Qt.callLater(root.clearSent)
+  }
   // "After a scan" is chosen in the panel and saved to the bar settings, so it sticks.
   property string afterChoice: ""
   readonly property var afterLabels: ({ "viewer": "Open in viewer", "arranger": "Open in PDF Arranger", "none": "Do nothing" })
@@ -87,6 +119,8 @@ Panel {
   property double nowMs: Date.now()
   property var uploadQueue: []
   property string uploadingPath: ""
+  property bool windowOpen: false
+  property string lastUploadStatus: ""
 
   readonly property bool busy: phase === "scanning" || phase === "processing" || phase === "ocr"
   readonly property bool ready: scannerName !== "" && missingTools === ""
@@ -114,10 +148,34 @@ Panel {
   readonly property string tooltip: busy ? strings.t("tooltip").arg(statusLine) : strings.t("tooltipIdle")
 
   // ------------------------------------------------------------ open/close
-  function openFromHotkey() { root.controller.show(); checkScanner(); refreshRecent() }
+  function openFromHotkey() {
+    if (root.windowOpen) { checkScanner(); refreshRecent(); clearSent(); return }
+    root.controller.show(); checkScanner(); refreshRecent(); clearSent()
+  }
   function open() { openFromHotkey() }
   function close() { root.controller.hide() }
   function toggle() { if (root.opened) close(); else openFromHotkey() }
+  function popOut() {
+    root.controller.hide()
+    root.windowOpen = true
+    checkScanner()
+    refreshRecent()
+    clearSent()
+    Quickshell.execDetached(["hyprctl", "dispatch", "setfloating", "title:^(ScanSnap \\+ Paperless)$"])
+  }
+  function closeWindow() { root.windowOpen = false }
+  function clearSent() {
+    if (!root.paperlessAutoClear || clearProc.running) return
+    clearProc.command = [
+      "env",
+      "SCAN_OUTPUT_DIR=" + root.outputDir,
+      "PAPERLESS_AUTO_CLEAR=On",
+      "PAPERLESS_CLEAR_RETENTION=" + root.paperlessClearRetention,
+      "PAPERLESS_CLEAR_DUPLICATES=" + (root.paperlessClearDuplicates ? "On" : "Off"),
+      "bash", root.uploader, "--clear-sent"
+    ]
+    clearProc.running = true
+  }
   function switchPanel(direction) {
     if (root.bar && typeof root.bar.switchPanelFrom === "function")
       return root.bar.switchPanelFrom(root.barIdentity, direction)
@@ -220,7 +278,11 @@ Panel {
       "UPLOAD_TAGS=" + root.paperlessTags,
       "UPLOAD_CORRESPONDENT=" + root.paperlessCorrespondent,
       "UPLOAD_DOCUMENT_TYPE=" + root.paperlessDocumentType,
-      "AFTER_UPLOAD=" + root.paperlessAfterUpload,
+      "AFTER_UPLOAD=" + (root.paperlessAutoDelete ? "delete" : root.paperlessAfterUpload),
+      "PAPERLESS_AUTO_DELETE=" + (root.paperlessAutoDelete ? "On" : "Off"),
+      "PAPERLESS_AUTO_CLEAR=" + (root.paperlessAutoClear ? "On" : "Off"),
+      "PAPERLESS_CLEAR_RETENTION=" + root.paperlessClearRetention,
+      "PAPERLESS_CLEAR_DUPLICATES=" + (root.paperlessClearDuplicates ? "On" : "Off"),
       "bash", root.uploader, "--file", path
     ]
     uploadProc.running = true
@@ -329,16 +391,31 @@ Panel {
 
   Process {
     id: uploadProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.lastUploadStatus = String(text || "").trim()
+    }
     onExited: function(code) {
       var name = root.baseName(root.uploadingPath)
-      if (code === 0) root.notifyUpload(strings.t("paperlessUploaded").arg(name))
+      var status = root.lastUploadStatus
+      if (code === 0 && status.indexOf("archived-unconfirmed ") === 0)
+        root.notifyUpload(strings.t("paperlessUnconfirmed").arg(name))
+      else if (code === 0 && status.indexOf("deleted ") === 0)
+        root.notifyUpload(strings.t("paperlessDeleted").arg(name))
+      else if (code === 0) root.notifyUpload(strings.t("paperlessUploaded").arg(name))
       else if (code === 4) root.notifyUpload(strings.t("paperlessBusy").arg(name))
       else if (code === 1) root.notifyUpload(strings.t("paperlessConfig"))
       else root.notifyUpload(strings.t("paperlessFailed").arg(name))
       root.uploadingPath = ""
+      root.lastUploadStatus = ""
       root.refreshRecent()
       root.pumpUpload()
     }
+  }
+
+  Process {
+    id: clearProc
+    onExited: root.refreshRecent()
   }
 
   Process {
@@ -367,7 +444,7 @@ Panel {
 
   Timer {
     interval: 30000
-    running: root.opened
+    running: root.opened || root.windowOpen
     repeat: true
     onTriggered: { root.nowMs = Date.now(); root.refreshRecent() }
   }
@@ -378,7 +455,7 @@ Panel {
     onTriggered: root.phase = "idle"
   }
   onOutputDirChanged: refreshRecent()
-  Component.onCompleted: { checkScanner(); refreshRecent() }
+  Component.onCompleted: { checkScanner(); refreshRecent(); clearSent() }
 
   // ------------------------------------------------------------ view
   component Label: Text {
@@ -406,288 +483,92 @@ Panel {
     contentHeight: panel.fittedContentHeight(panel.loadedContentHeight)
 
     content: PanelKeyCatcher {
-      implicitHeight: column.implicitHeight
+      implicitHeight: scanBody.implicitHeight
       anchors.fill: parent
       onCloseRequested: root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
       blocked: root.pendingDelete !== ""
       Keys.onReturnPressed: if (!root.busy && root.pendingDelete === "") root.startScan()
 
-      Column {
-        id: column
+      ScanView {
+        id: scanBody
         width: parent.width
-        spacing: Style.space(16)
+        host: root
+        strings: strings
+      }
+    }
+  }
 
-        // ---- Header: scanner and status.
-        Row {
-          width: parent.width
-          spacing: Style.space(14)
+  FloatingWindow {
+    id: popoutWindow
+    visible: root.windowOpen
+    title: "ScanSnap + Paperless"
+    color: "#1a1b26"
+    implicitWidth: 480
+    implicitHeight: 720
+    minimumSize: Qt.size(420, 520)
 
-          Label {
-            id: glyph
-            text: "󰚫"
-            font.pixelSize: Style.font.display
-            color: root.busy ? root.accent : root.fg
-            anchors.verticalCenter: parent.verticalCenter
-            SequentialAnimation on opacity {
-              running: root.busy && !Style.reduceMotion
-              loops: Animation.Infinite
-              NumberAnimation { to: 0.4; duration: Style.duration(700); easing.type: Easing.InOutSine }
-              NumberAnimation { to: 1; duration: Style.duration(700); easing.type: Easing.InOutSine }
-            }
-            onVisibleChanged: opacity = 1
-          }
+    onVisibleChanged: if (!visible) root.windowOpen = false
+    onClosed: root.closeWindow()
 
-          Column {
-            width: parent.width - glyph.width - parent.spacing
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Style.space(6)
-            Label {
-              width: parent.width
-              text: [strings.t("title"), root.scannerName].filter(function(x) { return x !== "" }).join("  ·  ")
-              color: root.dim
-              font.pixelSize: Style.font.caption
-              font.letterSpacing: 2
-              elide: Text.ElideRight
-            }
-            Row {
-              spacing: Style.space(8)
-              width: parent.width
-              Rectangle {
-                width: Style.space(9); height: width; radius: width / 2
-                anchors.verticalCenter: parent.verticalCenter
-                color: root.statusColor
-              }
-              Label {
-                width: parent.width - Style.space(17)
-                text: root.statusLine
-                font.pixelSize: Style.font.title
-                font.bold: true
-                color: root.phase === "error" ? root.bad : root.fg
-                elide: Text.ElideRight
-              }
-            }
-            Label {
-              visible: !root.busy && root.phase !== "saved" && (root.missingTools !== "" || (root.scannerChecked && root.scannerName === ""))
-              width: parent.width
-              text: root.missingTools !== "" ? strings.t("missingToolsHint") : strings.t("noScannerHint")
-              color: root.dim
-              wrapMode: Text.WordWrap
-            }
-          }
-        }
+    Rectangle {
+      anchors.fill: parent
+      color: popoutWindow.color
 
-        // ---- Options.
-        Grid {
-          id: options
-          width: parent.width
-          columns: 2
-          columnSpacing: Style.space(14)
-          rowSpacing: Style.space(10)
-          enabled: !root.busy
-          opacity: enabled ? 1 : 0.5
-
-          Section { text: strings.t("sides"); height: sidesGroup.height; verticalAlignment: Text.AlignVCenter }
-          ButtonGroup {
-            id: sidesGroup
-            options: [{ value: "both", label: strings.t("bothSides") }, { value: "front", label: strings.t("frontOnly") }]
-            value: root.sides
-            onChanged: function(v) { root.sidesChoice = v }
-          }
-
-          Section { text: strings.t("color"); height: colorGroup.height; verticalAlignment: Text.AlignVCenter }
-          ButtonGroup {
-            id: colorGroup
-            options: [{ value: "auto", label: strings.t("auto") }, { value: "color", label: strings.t("colour") },
-                      { value: "gray", label: strings.t("grey") }, { value: "bw", label: strings.t("bw") }]
-            value: root.colorMode
-            onChanged: function(v) { root.colorChoice = v }
-          }
-
-          Section { text: strings.t("quality"); height: resGroup.height; verticalAlignment: Text.AlignVCenter }
-          ButtonGroup {
-            id: resGroup
-            options: [{ value: "150", label: "150" }, { value: "300", label: "300 dpi" }, { value: "600", label: "600" }]
-            value: root.resolution
-            onChanged: function(v) { root.resChoice = v }
-          }
-
-          Section { text: strings.t("afterScan"); height: afterGroup.height; verticalAlignment: Text.AlignVCenter }
-          ButtonGroup {
-            id: afterGroup
-            options: [{ value: "viewer", label: strings.t("afterViewer") }]
-              .concat(root.hasArranger ? [{ value: "arranger", label: strings.t("afterArranger") }] : [])
-              .concat([{ value: "none", label: strings.t("afterNothing") }])
-            value: root.afterScan
-            onChanged: function(v) { root.setAfterScan(v) }
-          }
-        }
-
-        // ---- Scan / cancel.
-        Button {
-          width: parent.width
-          bordered: true
-          enabled: root.busy || root.ready
-          text: root.busy ? strings.t("cancel") : strings.t("scan")
-          iconText: root.busy ? "󰜺" : "󰚫"
-          iconSpinning: false
-          tooltipText: root.busy ? "" : strings.t("middleClickHint")
-          onClicked: root.busy ? root.cancelScan() : root.startScan()
-        }
-
-        PanelSeparator { width: parent.width }
-
-        // ---- Recent scans.
-        Item {
-          width: parent.width
-          height: recentHeader.implicitHeight
-          Section { id: recentHeader; text: strings.t("recent"); anchors.verticalCenter: parent.verticalCenter }
-          Row {
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Style.space(4)
-            PanelActionButton { iconText: "󰑐"; tooltipText: strings.t("refresh"); foreground: root.dim; onClicked: root.refreshRecent() }
-            PanelActionButton { iconText: "󰉋"; tooltipText: strings.t("openFolder"); foreground: root.dim; onClicked: root.openFolder() }
-          }
-        }
+      Item {
+        id: titleBar
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        height: Style.space(36)
 
         Label {
-          visible: root.recent.length === 0
-          width: parent.width
-          text: strings.t("noScans").arg(root.shortDir)
+          anchors.left: parent.left
+          anchors.leftMargin: Style.space(16)
+          anchors.verticalCenter: parent.verticalCenter
+          text: strings.t("title")
           color: root.dim
-          wrapMode: Text.WordWrap
-        }
-
-        Column {
-          width: parent.width
-          spacing: Style.space(6)
-          visible: root.recent.length > 0
-
-          Repeater {
-            model: root.recent
-            Rectangle {
-              id: rowItem
-              required property var modelData
-              width: parent.width
-              height: Style.space(64)
-              radius: Style.cornerRadius
-              color: rowMouse.containsMouse ? Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.07) : "transparent"
-              border.width: modelData.path === root.lastSaved ? 1 : 0
-              border.color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.6)
-
-              MouseArea {
-                id: rowMouse
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: root.openFile(rowItem.modelData.path)
-              }
-
-              Rectangle {
-                id: thumbBox
-                x: Style.space(6)
-                anchors.verticalCenter: parent.verticalCenter
-                width: Style.space(40); height: Style.space(52)
-                color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.08)
-                radius: Math.min(4, Style.cornerRadius)
-                clip: true
-                Image {
-                  anchors.fill: parent
-                  source: rowItem.modelData.thumb !== "" ? "file://" + rowItem.modelData.thumb : ""
-                  fillMode: Image.PreserveAspectCrop
-                  horizontalAlignment: Image.AlignHCenter
-                  verticalAlignment: Image.AlignTop
-                  asynchronous: true
-                  cache: false
-                  sourceSize.width: 80
-                }
-                Label {
-                  anchors.centerIn: parent
-                  visible: rowItem.modelData.thumb === ""
-                  text: "󰈦"
-                  color: root.dim
-                }
-              }
-
-              Column {
-                anchors.left: thumbBox.right
-                anchors.leftMargin: Style.space(12)
-                anchors.right: actions.left
-                anchors.rightMargin: Style.space(8)
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: Style.space(4)
-                Label {
-                  width: parent.width
-                  text: root.baseName(rowItem.modelData.path)
-                  elide: Text.ElideMiddle
-                }
-                Label {
-                  width: parent.width
-                  text: [rowItem.modelData.pages > 0 ? strings.tn("pages", rowItem.modelData.pages).arg(rowItem.modelData.pages) : "",
-                         root.sizeText(rowItem.modelData.size), root.ageText(rowItem.modelData.mtime)]
-                        .filter(function(x) { return x !== "" }).join("  ·  ")
-                  color: root.dim
-                  font.pixelSize: Style.font.caption
-                  elide: Text.ElideRight
-                }
-              }
-
-              Row {
-                id: actions
-                anchors.right: parent.right
-                anchors.rightMargin: Style.space(4)
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: Style.space(2)
-                PanelActionButton {
-                  visible: root.hasArranger
-                  iconText: "󰏫"; tooltipText: strings.t("edit"); foreground: root.dim
-                  onClicked: root.editFile(rowItem.modelData.path)
-                }
-                PanelActionButton {
-                  iconText: "󰆏"; tooltipText: strings.t("copyPath"); foreground: root.dim
-                  onClicked: root.copyPath(rowItem.modelData.path)
-                }
-                PanelActionButton {
-                  iconText: "󰩺"
-                  tooltipText: strings.t("delete")
-                  foreground: root.dim
-                  hoverColor: root.bad
-                  onClicked: root.deleteClicked(rowItem.modelData.path)
-                }
-              }
-            }
-          }
-        }
-
-        Label {
-          width: parent.width
-          horizontalAlignment: Text.AlignRight
-          text: root.shortDir
-          color: Qt.darker(root.fg, 2.0)
           font.pixelSize: Style.font.caption
-          elide: Text.ElideLeft
+          font.letterSpacing: 2
+        }
+        PanelActionButton {
+          anchors.right: parent.right
+          anchors.rightMargin: Style.space(8)
+          anchors.verticalCenter: parent.verticalCenter
+          iconText: "󰅖"
+          tooltipText: strings.t("closeWindow")
+          foreground: root.dim
+          onClicked: root.closeWindow()
+        }
+        MouseArea {
+          anchors.fill: parent
+          anchors.rightMargin: Style.space(36)
+          cursorShape: Qt.SizeAllCursor
+          onPressed: popoutWindow.startSystemMove()
         }
       }
 
-      // Delete confirmation over the panel: Esc or a click outside cancels, Enter confirms.
-      ConfirmDialog {
-        id: deleteConfirm
-        anchors.fill: parent
-        z: 10
-        opened: root.pendingDelete !== ""
-        focus: opened
-        selectedIndex: 1
-        message: strings.t("deleteMessage").arg(root.baseName(root.pendingDelete))
-        confirmText: strings.t("deleteConfirm")
-        foreground: root.fg
-        selectedText: root.bad
-        fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
-        onCanceled: root.cancelDelete()
-        onConfirmed: root.confirmDelete()
-        onOpenedChanged: if (opened) { selectedIndex = 1; forceActiveFocus() }
-        Keys.onPressed: function(event) { event.accepted = deleteConfirm.handleKey(event) }
+      Flickable {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: titleBar.bottom
+        anchors.bottom: parent.bottom
+        anchors.margins: Style.space(16)
+        contentWidth: width
+        contentHeight: windowBody.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+
+        ScanView {
+          id: windowBody
+          width: parent.width
+          host: root
+          strings: strings
+        }
       }
+
+      Keys.onEscapePressed: root.closeWindow()
+      focus: root.windowOpen
     }
   }
 }

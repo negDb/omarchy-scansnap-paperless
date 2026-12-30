@@ -66,5 +66,20 @@
   "paperlessUploaded": "Uploaded %1 to Paperless",
   "paperlessFailed": "Paperless upload failed; %1 kept for retry",
   "paperlessBusy": "Paperless upload busy; %1 left in place for retry",
-  "paperlessConfig": "Paperless upload is not configured correctly; scan kept"
+  "paperlessConfig": "Paperless upload is not configured correctly; scan kept",
+  "paperlessDeleted": "Uploaded %1 to Paperless and deleted the local copy",
+  "paperlessUnconfirmed": "Paperless accepted %1 but did not confirm processing; archived to sent/ instead of deleting",
+  "popOut": "Open in a window",
+  "closeWindow": "Close window",
+  "paperless": "PAPERLESS",
+  "autoDelete": "Auto-delete after sending",
+  "autoClear": "Auto-clear sent folder",
+  "clearRetention": "Keep sent files",
+  "clearDuplicates": "Also clear duplicates folder",
+  "retainNow": "Now",
+  "retain1": "1d",
+  "retain7": "7d",
+  "retain30": "30d",
+  "on": "On",
+  "off": "Off"
 }
