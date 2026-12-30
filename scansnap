@@ -15,8 +15,13 @@
 #   scansnap -P              machine-readable progress lines (used by the Omarchy plugin)
 #   scansnap -R 6 [-o DIR]   list the 6 newest PDFs in DIR and its subfolders (TSV), with thumbnails
 #
+# Optional Paperless-ngx upload (off unless enabled in the plugin or SCANSNAP_PAPERLESS=On):
+# after the PDF is saved, a background job posts it to Paperless. The panel starts
+# that job itself when it runs this script with -P.
+#
 # Needs: sane (scanimage, fujitsu backend), imagemagick, tesseract + language data.
 # Optional: poppler (pdfinfo/pdftoppm) for page counts and thumbnails in -R.
+# Optional for Paperless upload: curl, jq.
 set -euo pipefail
 
 # Scans and thumbnails are private: new files are readable by you only.
@@ -169,6 +174,51 @@ note() {
 }
 fail() { emit "error $*"; note "$*"; exit 1; }
 
+# paperless_enabled: plugin setting or SCANSNAP_PAPERLESS. Default is off.
+paperless_enabled() {
+  local v=${SCANSNAP_PAPERLESS:-}
+  if [[ -z $v ]] && command -v omarchy >/dev/null; then
+    v=$(omarchy bar get io.github.tawman.scansnap paperlessEnabled 2>/dev/null || true)
+  fi
+  case ${v,,} in
+    1|true|yes|on) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+paperless_note() {
+  say "$*"
+  ((quiet)) || { command -v notify-send >/dev/null && notify-send -a scansnap "ScanSnap" "$*"; } || true
+}
+# Background upload so a slow Paperless server never holds up the scan.
+# Skipped under -P: the panel starts the same helper and reports the exit code.
+maybe_paperless_upload() {
+  local pdf=$1 uploader tool rc=0
+  ((progress)) && return 0
+  paperless_enabled || return 0
+  uploader="$(dirname -- "$(realpath -- "$0")")/paperless-upload"
+  if [[ ! -x $uploader ]]; then
+    paperless_note "Paperless upload skipped: uploader not found"
+    return 0
+  fi
+  for tool in curl jq; do
+    if ! command -v "$tool" >/dev/null; then
+      paperless_note "Paperless upload skipped: missing $tool (install curl and jq)"
+      return 0
+    fi
+  done
+  (
+    rc=0
+    "$uploader" --file "$pdf" >/dev/null || rc=$?
+    case $rc in
+      0) paperless_note "Uploaded $(basename -- "$pdf") to Paperless" ;;
+      4) paperless_note "Paperless upload busy; $(basename -- "$pdf") left in place for retry" ;;
+      1) paperless_note "Paperless upload is not configured correctly; scan kept" ;;
+      *) paperless_note "Paperless upload failed; $(basename -- "$pdf") kept for retry" ;;
+    esac
+  ) </dev/null &
+  disown $! 2>/dev/null || true
+}
+
 for tool in scanimage magick tesseract; do
   command -v "$tool" >/dev/null || fail "Missing $tool (install sane, imagemagick and tesseract)"
 done
@@ -305,5 +355,10 @@ mv "$tmp/out.pdf" "$out"
 
 emit "saved ${#pages[@]}	$out"
 note "Saved ${#pages[@]} page(s), $(du -h "$out" | cut -f1): $out"
+# Drop the EXIT trap before the background upload so cleanup cannot kill it.
+trap - EXIT TERM INT
+kill "$watchdog" "$spacewatch" 2>/dev/null || true
+rm -rf "$tmp"
+maybe_paperless_upload "$out"
 ((open)) && { xdg-open "$out" >/dev/null 2>&1 & }
 exit 0

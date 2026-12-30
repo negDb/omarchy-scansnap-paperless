@@ -9,6 +9,7 @@ scanners, with the clean-up ScanSnap Manager does on Windows:
 - auto-rotation of pages fed upside down or sideways
 - one searchable PDF per batch (OCR with tesseract), named like ScanSnap Manager
   (`YYYY_MM_DD_HH_MM_SS.pdf`)
+- optional upload of each finished PDF to a Paperless-ngx server (off by default)
 
 The panel has a **Scan** button with sides, colour and quality choices, and your most
 recent scans with thumbnails: click one to open it, or edit its pages in
@@ -21,6 +22,7 @@ confirmation. Middle-click the bar icon to scan straight away.
 ```
 sudo pacman -S sane imagemagick tesseract tesseract-data-eng poppler
 sudo pacman -S pdfarranger   # optional, for the Edit button
+sudo pacman -S curl jq       # needed only if you turn on Paperless upload
 ```
 
 The scanner must show up in `scanimage -L` as a `fujitsu:` device. The ScanSnap S1500
@@ -28,8 +30,13 @@ works with SANE's built-in `fujitsu` backend; no firmware or extra driver is nee
 
 ## Install
 
+The plugin id stays `io.github.tawman.scansnap`, so this fork installs in place of
+the upstream plugin. If the upstream plugin is already installed, remove it first
+(your scans are kept):
+
 ```bash
-omarchy plugin add https://github.com/tawman/omarchy-scansnap.git --enable
+omarchy plugin remove io.github.tawman.scansnap
+omarchy plugin add https://github.com/negDb/omarchy-scansnap-paperless.git --enable
 ```
 
 ## Remove
@@ -51,6 +58,13 @@ Removing the plugin leaves your scans and the thumbnail cache (`~/.cache/scansna
 | After a scan | Open in viewer (or PDF Arranger, or nothing) |
 | OCR language | `eng` (any tesseract code, e.g. `eng+deu`) |
 | Recent scans to show | 6 |
+| Upload to Paperless | Off |
+| Paperless URL | (empty until you set it) |
+| Paperless token file | `~/.config/scansnap/paperless-token` |
+| Paperless tags | (empty) |
+| Paperless correspondent | (empty) |
+| Paperless document type | (empty) |
+| After Paperless upload | Archive to sent folder |
 
 Sides, colour and quality chosen in the panel last until the shell restarts; the settings
 are the defaults. The panel's THEN choice (view, arrange or nothing) is saved.
@@ -105,6 +119,144 @@ scansnap -O                 # scan the feeder, open the PDF
 scansnap -s -g -n receipt   # front only, greyscale, named receipt.pdf
 scansnap -h                 # all options
 ```
+
+Command-line scans can upload too. The script reads the same plugin settings
+when `omarchy` is available. Without the bar, set `SCANSNAP_PAPERLESS=On` and
+the `PAPERLESS_URL` / `PAPERLESS_TOKEN_FILE` environment variables (see below).
+The panel runs `scansnap -P` and starts the upload itself so it can notify you
+from the exit code.
+
+## Paperless-ngx upload
+
+This is optional and **off by default**. When it is off, scanning behaves as
+before: one searchable PDF per batch in the output folder, mode 600.
+
+When it is on, the plugin saves the PDF first, then uploads it in the
+background through the Paperless REST API (`POST /api/documents/post_document/`
+with `Authorization: Token …`). A slow or unreachable server does not hold up
+the next scan. Success or failure is shown with a desktop notification.
+
+The token is read from a file. It is never stored in plugin settings, never
+passed on a command line, and never written to the log.
+
+### Paperless server
+
+Keep the plugin's text layer:
+
+- `PAPERLESS_OCR_MODE=auto` so Paperless does not OCR plugin scans again.
+  Paperless-ngx v3 removed the old `skip` mode; `auto` keeps an existing text
+  layer and still OCRs files that have none.
+- Prefer `PAPERLESS_ARCHIVE_FILE_GENERATION=always` if you want a PDF/A copy
+  while keeping that text.
+
+Create a dedicated low-privilege account; do not reuse a personal or admin token.
+
+1. As a Paperless admin, create a group **`scanners`** with **Add** on
+   Document. If you set tags, correspondent, or document type by name, also
+   give the group **View** on Tags, Correspondents, or Document Types.
+2. Create a user **`scanner`**, active, with no staff or admin rights, and put
+   it in `scanners`.
+3. Sign in as `scanner` and create an API token under **My Profile → API Auth
+   Token**.
+4. Save the token on this machine, readable only by you:
+
+```bash
+mkdir -p ~/.config/scansnap
+install -m 600 /dev/null ~/.config/scansnap/paperless-token
+nano ~/.config/scansnap/paperless-token      # paste the token, save
+chmod 600 ~/.config/scansnap/paperless-token
+```
+
+Documents uploaded through the API are owned by `scanner`. If your other
+Paperless users cannot see them, add a Paperless workflow that clears the
+owner on API uploads from that user.
+
+### Turn upload on
+
+```bash
+omarchy bar set io.github.tawman.scansnap paperlessUrl https://paperless.example.com
+omarchy bar set io.github.tawman.scansnap paperlessTokenFile ~/.config/scansnap/paperless-token
+omarchy bar set io.github.tawman.scansnap paperlessTags Inbox
+omarchy bar set io.github.tawman.scansnap paperlessCorrespondent ""
+omarchy bar set io.github.tawman.scansnap paperlessDocumentType ""
+omarchy bar set io.github.tawman.scansnap paperlessAfterUpload "Archive to sent folder"
+omarchy bar set io.github.tawman.scansnap paperlessEnabled On
+```
+
+Tags, correspondent and document type are names. The uploader looks each name
+up and sends the matching id. A name that is missing, or not visible to the
+scanner user, is skipped and the file is still uploaded.
+
+Check the setup without scanning:
+
+```bash
+~/.config/omarchy/plugins/io.github.tawman.scansnap/paperless-upload --check
+```
+
+### After a successful upload
+
+| Result | Local file |
+|---|---|
+| Paperless accepts the PDF | Moved to `sent/` under the scans folder (default), or deleted if you chose Delete |
+| Paperless reports a duplicate | Moved to `duplicates/` |
+| Upload fails | Left in the scans folder |
+
+Delete runs only after Paperless has accepted the file. Archive is the safer
+choice for papers you may need again. Subfolders are never uploaded, so
+archived files are not sent twice. The recent-scans list still shows PDFs in
+`sent/` and `duplicates/`.
+
+Failed uploads stay in the output folder. The plugin does not install a
+retry service. You can retry by hand:
+
+```bash
+~/.config/omarchy/plugins/io.github.tawman.scansnap/paperless-upload
+```
+
+### Optional systemd user units
+
+The repository ships user units that retry leftover PDFs. They are **not**
+installed with the plugin. Enable them only if you want a safety net when the
+panel is closed or an upload failed:
+
+```bash
+plugin=~/.config/omarchy/plugins/io.github.tawman.scansnap
+mkdir -p ~/.config/systemd/user ~/Documents/ScanSnap
+install -m 644 "$plugin/systemd/scansnap-paperless.service" \
+  "$plugin/systemd/scansnap-paperless.path" \
+  "$plugin/systemd/scansnap-paperless.timer" \
+  ~/.config/systemd/user/
+# If outputDir is not ~/Documents/ScanSnap, edit PathChanged in the path unit.
+systemctl --user daemon-reload
+systemctl --user enable --now scansnap-paperless.path scansnap-paperless.timer
+```
+
+The path unit watches the output folder. The timer retries every 5 minutes.
+A lock stops the plugin upload and a unit run from sending the same file at
+once.
+
+To remove the units later:
+
+```bash
+systemctl --user disable --now scansnap-paperless.path scansnap-paperless.timer
+rm -f ~/.config/systemd/user/scansnap-paperless.{service,path,timer}
+systemctl --user daemon-reload
+```
+
+### Troubleshooting
+
+| Symptom | What to check |
+|---|---|
+| Upload skipped: missing curl or jq | `sudo pacman -S curl jq`, then scan again or run `paperless-upload`. |
+| Token file mode error | `chmod 600 ~/.config/scansnap/paperless-token` (400 is also accepted). |
+| Upload 401 | Token wrong, revoked, or the `scanner` user is inactive. Recreate the token and save it again with mode 600. |
+| Upload 403 | The `scanners` group lacks **Add** on Document, or a reverse proxy blocked the request. |
+| Upload 413 | The PDF is larger than the proxy allows. Raise `client_max_body_size` on the reverse proxy (for example Nginx Proxy Manager). |
+| Could not reach the server | Check the Paperless URL, DNS, VPN, and that the server is up. The scan stays in the output folder. |
+| Tag, correspondent or document type not applied | The name does not exist, or the scanner user cannot view it. |
+| Upload succeeds but you cannot see the document | API uploads are owned by `scanner`. Clear the owner with a workflow, or view as that user. |
+| File moved to `duplicates/` | Paperless already has this file. Delete the local copy if that is right. |
+| `--check` fails | Read `~/.local/state/scansnap/upload.log`. The token is never written there. |
 
 ## License
 

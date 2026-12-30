@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.tawman.scansnap",
   "name": "ScanSnap",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "author": "Todd A. Wood",
   "license": "MIT",
   "description": "One-button document scanning for Fujitsu ScanSnap and fi-series scanners: duplex, deskew, crop, blank-page removal, auto colour, auto-rotate and searchable PDFs (OCR), with your recent scans a click away.",
@@ -22,7 +22,14 @@
       "resolution": "300 dpi",
       "afterScan": "Open in viewer",
       "ocrLanguage": "eng",
-      "recentCount": 6
+      "recentCount": 6,
+      "paperlessEnabled": "Off",
+      "paperlessUrl": "",
+      "paperlessTokenFile": "~/.config/scansnap/paperless-token",
+      "paperlessTags": "",
+      "paperlessCorrespondent": "",
+      "paperlessDocumentType": "",
+      "paperlessAfterUpload": "Archive to sent folder"
     },
     "schema": [
       { "key": "outputDir", "type": "path", "label": "Save scans to", "defaultValue": "~/Documents/ScanSnap" },
@@ -31,7 +38,14 @@
       { "key": "resolution", "type": "enum", "label": "Default quality", "options": ["150 dpi", "300 dpi", "600 dpi"], "defaultValue": "300 dpi" },
       { "key": "afterScan", "type": "enum", "label": "After a scan", "options": ["Open in viewer", "Open in PDF Arranger", "Do nothing"], "defaultValue": "Open in viewer", "description": "PDF Arranger lets you delete bleed-through or blank pages before the file is used." },
       { "key": "ocrLanguage", "type": "string", "label": "OCR language (tesseract code, e.g. eng or eng+deu)", "defaultValue": "eng" },
-      { "key": "recentCount", "type": "integer", "label": "Recent scans to show", "min": 3, "max": 12, "step": 1, "defaultValue": 6 }
+      { "key": "recentCount", "type": "integer", "label": "Recent scans to show", "min": 3, "max": 12, "step": 1, "defaultValue": 6 },
+      { "key": "paperlessEnabled", "type": "enum", "label": "Upload to Paperless", "options": ["Off", "On"], "defaultValue": "Off", "description": "After each scan is saved, upload the PDF to Paperless-ngx in the background. Off by default." },
+      { "key": "paperlessUrl", "type": "string", "label": "Paperless URL", "defaultValue": "", "description": "Base URL of the Paperless-ngx server, for example https://paperless.example.com" },
+      { "key": "paperlessTokenFile", "type": "path", "label": "Paperless token file", "defaultValue": "~/.config/scansnap/paperless-token", "description": "Path to a file that holds the API token. The token itself is never stored in plugin settings. The file must be mode 600 or 400." },
+      { "key": "paperlessTags", "type": "string", "label": "Paperless tags", "defaultValue": "", "description": "Optional comma-separated tag names, resolved to ids at upload time." },
+      { "key": "paperlessCorrespondent", "type": "string", "label": "Paperless correspondent", "defaultValue": "", "description": "Optional correspondent name, resolved to an id at upload time." },
+      { "key": "paperlessDocumentType", "type": "string", "label": "Paperless document type", "defaultValue": "", "description": "Optional document type name, resolved to an id at upload time." },
+      { "key": "paperlessAfterUpload", "type": "enum", "label": "After Paperless upload", "options": ["Archive to sent folder", "Delete"], "defaultValue": "Archive to sent folder", "description": "Archive moves the PDF to a sent/ subfolder after Paperless accepts it. Delete removes the local copy only after Paperless accepts the file. Failed uploads stay in the scans folder." }
     ]
   }
 }

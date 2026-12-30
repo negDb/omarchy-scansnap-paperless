@@ -62,5 +62,9 @@
   "deleteConfirm": "Move to Trash",
   "deleteFailed": "Couldn't move the scan to the Trash",
   "deleteMessage": "Move %1 to the Trash?",
-  "timedOut": "The scan took longer than an hour and was stopped"
+  "timedOut": "The scan took longer than an hour and was stopped",
+  "paperlessUploaded": "Uploaded %1 to Paperless",
+  "paperlessFailed": "Paperless upload failed; %1 kept for retry",
+  "paperlessBusy": "Paperless upload busy; %1 left in place for retry",
+  "paperlessConfig": "Paperless upload is not configured correctly; scan kept"
 }

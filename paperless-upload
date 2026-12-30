@@ -1,0 +1,472 @@
+#!/usr/bin/env bash
+# paperless-upload — send ScanSnap plugin PDFs to Paperless-ngx.
+#
+# The ScanSnap plugin writes one searchable PDF into its output folder in a
+# single move (mode 600). This helper uploads a finished PDF through the
+# Paperless REST API, then archives, deletes, or leaves the local copy.
+#
+#   outputDir/NAME.pdf  ->  POST /api/documents/post_document/
+#        success   -> outputDir/sent/NAME.pdf   (default)
+#        duplicate -> outputDir/duplicates/NAME.pdf
+#        failure   -> stays in outputDir
+#
+# Subfolders are never uploaded. The API token is read from a private file
+# (mode 600 or 400) and is never taken from plugin settings.
+#
+# Usage:
+#   paperless-upload                     upload every new PDF in the output folder
+#   paperless-upload --file FILE.pdf     upload one PDF
+#   paperless-upload --dry-run           list what would be uploaded
+#   paperless-upload --check             check tools, token, reachability
+#   paperless-upload --status            counts in the output, sent, duplicates
+#
+# Options for --file:
+#   --title TEXT            document title
+#   --tags A,B              tag names
+#   --correspondent NAME    correspondent name
+#   --document-type NAME    document type name
+#   --after archive|delete|keep
+#
+# Settings come from the environment, then `omarchy bar get`, then defaults.
+# Exit codes: 0 ok, 1 configuration or usage error, 3 upload failed (file left
+# in place), 4 another upload of this file is running.
+
+set -euo pipefail
+umask 077
+
+PLUGIN_ID="io.github.tawman.scansnap"
+
+expand_home() {
+  local p="$1"
+  p="${p/#\~/$HOME}"
+  printf '%s\n' "$p"
+}
+
+bar_get() {
+  local key="$1"
+  command -v omarchy >/dev/null 2>&1 || return 0
+  omarchy bar get "$PLUGIN_ID" "$key" 2>/dev/null | tr -d '\r' | awk 'NR==1 {print; exit}'
+}
+
+# env_or_bar ENV_NAME BAR_KEY DEFAULT
+env_or_bar() {
+  local env_name="$1" bar_key="$2" default="$3" value=""
+  if [[ -n "${!env_name:-}" ]]; then
+    printf '%s\n' "${!env_name}"
+    return
+  fi
+  value="$(bar_get "$bar_key" || true)"
+  if [[ -n "$value" && "$value" != "null" && "$value" != "undefined" ]]; then
+    printf '%s\n' "$value"
+    return
+  fi
+  printf '%s\n' "$default"
+}
+
+normalize_after() {
+  local v
+  v="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  case "$v" in
+    delete|delete\ local\ copy|delete\ after\ upload) printf 'delete\n' ;;
+    keep) printf 'keep\n' ;;
+    *) printf 'archive\n' ;;
+  esac
+}
+
+PAPERLESS_URL="$(env_or_bar PAPERLESS_URL paperlessUrl "")"
+PAPERLESS_URL="${PAPERLESS_URL%/}"
+PAPERLESS_TOKEN_FILE="$(expand_home "$(env_or_bar PAPERLESS_TOKEN_FILE paperlessTokenFile "$HOME/.config/scansnap/paperless-token")")"
+SCAN_OUTPUT_DIR="$(expand_home "$(env_or_bar SCAN_OUTPUT_DIR outputDir "${SCANSNAP_DIR:-$HOME/Documents/ScanSnap}")")"
+SCAN_OUTPUT_DIR="${SCAN_OUTPUT_DIR%/}"
+SENT_SUBDIR="${SENT_SUBDIR:-sent}"
+DUP_SUBDIR="${DUP_SUBDIR:-duplicates}"
+UPLOAD_TAGS="$(env_or_bar UPLOAD_TAGS paperlessTags "")"
+UPLOAD_CORRESPONDENT="$(env_or_bar UPLOAD_CORRESPONDENT paperlessCorrespondent "")"
+UPLOAD_DOCUMENT_TYPE="$(env_or_bar UPLOAD_DOCUMENT_TYPE paperlessDocumentType "")"
+AFTER_UPLOAD="$(normalize_after "$(env_or_bar AFTER_UPLOAD paperlessAfterUpload archive)")"
+SETTLE_SECONDS="${SETTLE_SECONDS:-20}"
+UPLOAD_TIMEOUT="${UPLOAD_TIMEOUT:-300}"
+WAIT_FOR_TASK="${WAIT_FOR_TASK:-90}"
+LOCK_WAIT="${LOCK_WAIT:-120}"
+
+STATE_DIR="${STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/scansnap}"
+LOG_FILE="$STATE_DIR/upload.log"
+LOCK_FILE="$STATE_DIR/upload.lock"
+ATTEMPTS_FILE="$STATE_DIR/attempts"
+
+SENT_DIR="$SCAN_OUTPUT_DIR/$SENT_SUBDIR"
+DUP_DIR="$SCAN_OUTPUT_DIR/$DUP_SUBDIR"
+
+log() {
+  local level="$1"; shift
+  local line
+  line="$(date '+%Y-%m-%d %H:%M:%S') [$level] $*"
+  printf '%s\n' "$line" >&2
+  mkdir -p "$STATE_DIR" 2>/dev/null || true
+  printf '%s\n' "$line" >>"$LOG_FILE" 2>/dev/null || true
+  if [[ -n "${INVOCATION_ID:-}" ]] && command -v systemd-cat >/dev/null 2>&1; then
+    printf '%s\n' "[$level] $*" | systemd-cat -t paperless-upload 2>/dev/null || true
+  fi
+}
+die() { log ERROR "$*"; exit 1; }
+
+AUTH_FILE=""
+BODY_FILE=""
+trap '[[ -n ${AUTH_FILE} ]] && rm -f -- "$AUTH_FILE"; [[ -n ${BODY_FILE} ]] && rm -f -- "$BODY_FILE"' EXIT
+
+need() { command -v "$1" >/dev/null 2>&1 || die "Required program '$1' not found. $2"; }
+
+load_token() {
+  [[ -n "$PAPERLESS_URL" ]] || die "Paperless URL is not set. Use: omarchy bar set $PLUGIN_ID paperlessUrl https://paperless.example.com"
+  [[ "$PAPERLESS_URL" =~ ^https?:// ]] || die "Paperless URL must start with http:// or https://"
+  [[ -f "$PAPERLESS_TOKEN_FILE" ]] || die "Token file $PAPERLESS_TOKEN_FILE not found. Save the scanner token there and chmod 600."
+  local perms
+  perms="$(stat -c '%a' "$PAPERLESS_TOKEN_FILE")"
+  if [[ "$perms" != "600" && "$perms" != "400" ]]; then
+    die "Token file $PAPERLESS_TOKEN_FILE has mode $perms; run: chmod 600 '$PAPERLESS_TOKEN_FILE'"
+  fi
+  local token
+  token="$(tr -d ' \t\r\n' <"$PAPERLESS_TOKEN_FILE")"
+  [[ -n "$token" ]] || die "Token file $PAPERLESS_TOKEN_FILE is empty."
+  [[ "$token" =~ ^[A-Za-z0-9]+$ ]] || die "Token file $PAPERLESS_TOKEN_FILE does not look like a Paperless token."
+  mkdir -p "$STATE_DIR"
+  AUTH_FILE="$(mktemp "$STATE_DIR/auth.XXXXXX")"
+  printf 'header = "Authorization: Token %s"\n' "$token" >"$AUTH_FILE"
+  unset token
+}
+
+api_curl() {
+  curl --silent --show-error --config "$AUTH_FILE" \
+       --connect-timeout 15 --max-time "$UPLOAD_TIMEOUT" "$@"
+}
+
+attempt_key() { local f="$1"; printf '%s|%s|%s' "$(basename "$f")" "$(stat -c %s "$f")" "$(stat -c %Y "$f")"; }
+attempt_count() {
+  local key="$1"
+  [[ -f "$ATTEMPTS_FILE" ]] || { echo 0; return; }
+  awk -F'\t' -v k="$key" '$1 == k {print $2; found=1} END {if (!found) print 0}' "$ATTEMPTS_FILE"
+}
+attempt_last() {
+  local key="$1"
+  [[ -f "$ATTEMPTS_FILE" ]] || { echo 0; return; }
+  awk -F'\t' -v k="$key" '$1 == k {print $3; found=1} END {if (!found) print 0}' "$ATTEMPTS_FILE"
+}
+attempt_record() {
+  local key="$1" n="$2" tmp
+  tmp="$(mktemp "$STATE_DIR/attempts.XXXXXX")"
+  [[ -f "$ATTEMPTS_FILE" ]] && awk -F'\t' -v k="$key" '$1 != k' "$ATTEMPTS_FILE" >"$tmp"
+  printf '%s\t%s\t%s\n' "$key" "$n" "$(date +%s)" >>"$tmp"
+  mv -f -- "$tmp" "$ATTEMPTS_FILE"
+}
+attempt_clear() {
+  local key="$1" tmp
+  [[ -f "$ATTEMPTS_FILE" ]] || return 0
+  tmp="$(mktemp "$STATE_DIR/attempts.XXXXXX")"
+  awk -F'\t' -v k="$key" '$1 != k' "$ATTEMPTS_FILE" >"$tmp"
+  mv -f -- "$tmp" "$ATTEMPTS_FILE"
+}
+retry_due() {
+  local n="$1" last="$2" now gap=0
+  now="$(date +%s)"
+  (( n >= 10 )) && gap=21600
+  (( n >= 3 && n < 10 )) && gap=1800
+  (( now - last >= gap ))
+}
+
+TAG_IDS=()
+CORRESPONDENT_ID=""
+DOCUMENT_TYPE_ID=""
+lookup_id() {
+  local ep="$1" name="$2" resp
+  resp="$(api_curl --get --data-urlencode "name__iexact=$name" "$PAPERLESS_URL/api/$ep/" || true)"
+  jq -r '.results[0].id // empty' <<<"$resp" 2>/dev/null || true
+}
+resolve_metadata() {
+  local id
+  if [[ -n "$UPLOAD_CORRESPONDENT" ]]; then
+    id="$(lookup_id correspondents "$UPLOAD_CORRESPONDENT")"
+    if [[ -n "$id" ]]; then CORRESPONDENT_ID="$id"
+    else log WARN "Correspondent '$UPLOAD_CORRESPONDENT' not found or not visible to the scanner user; uploading without it."; fi
+  fi
+  if [[ -n "$UPLOAD_DOCUMENT_TYPE" ]]; then
+    id="$(lookup_id document_types "$UPLOAD_DOCUMENT_TYPE")"
+    if [[ -n "$id" ]]; then DOCUMENT_TYPE_ID="$id"
+    else log WARN "Document type '$UPLOAD_DOCUMENT_TYPE' not found or not visible to the scanner user; uploading without it."; fi
+  fi
+}
+resolve_tags() {
+  [[ -n "$UPLOAD_TAGS" ]] || return 0
+  local name resp id
+  local IFS=,
+  for name in $UPLOAD_TAGS; do
+    name="$(sed 's/^ *//; s/ *$//' <<<"$name")"
+    [[ -n "$name" ]] || continue
+    resp="$(api_curl --get --data-urlencode "name__iexact=$name" "$PAPERLESS_URL/api/tags/" || true)"
+    id="$(jq -r '.results[0].id // empty' <<<"$resp" 2>/dev/null || true)"
+    if [[ -n "$id" ]]; then TAG_IDS+=("$id")
+    else log WARN "Tag '$name' not found or not visible to the scanner user; uploading without it."
+    fi
+  done
+}
+
+UPLOAD_RESULT=""
+wait_for_task() {
+  local task_id="$1" waited=0 resp status msg
+  [[ "$WAIT_FOR_TASK" =~ ^[0-9]+$ ]] || WAIT_FOR_TASK=90
+  if (( WAIT_FOR_TASK == 0 )); then UPLOAD_RESULT=ok; return 0; fi
+  while (( waited < WAIT_FOR_TASK )); do
+    sleep 1
+    waited=$((waited + 1))
+    resp="$(api_curl "$PAPERLESS_URL/api/tasks/?task_id=$task_id" || true)"
+    status="$(jq -r 'if type=="array" then .[0].status elif .results then .results[0].status else .status end // empty' <<<"$resp" 2>/dev/null || true)"
+    case "$status" in
+      SUCCESS|SUCCESSFUL)
+        log INFO "Paperless finished processing (document id $(jq -r 'if type=="array" then .[0].related_document elif .results then .results[0].related_document else .related_document end // "?"' <<<"$resp" 2>/dev/null || echo '?'))."
+        UPLOAD_RESULT=ok; return 0 ;;
+      FAILURE|FAILED)
+        msg="$(jq -r 'if type=="array" then .[0].result elif .results then .results[0].result else .result end // empty' <<<"$resp" 2>/dev/null || true)"
+        if grep -qi 'duplicate' <<<"$msg"; then
+          log WARN "Paperless says this file is a duplicate: $msg"
+          UPLOAD_RESULT=duplicate; return 0
+        fi
+        log ERROR "Paperless failed to consume the upload: $msg"
+        UPLOAD_RESULT=retry; return 1 ;;
+    esac
+  done
+  log INFO "Paperless accepted the upload and is still processing it (task $task_id)."
+  UPLOAD_RESULT=ok
+}
+
+upload_pdf() {
+  local pdf="$1" title="${2:-}" base http_code resp task_id
+  base="$(basename "$pdf")"
+  mkdir -p "$STATE_DIR"
+  BODY_FILE="$(mktemp "$STATE_DIR/resp.XXXXXX")"
+  local form=(--form "document=@${pdf};type=application/pdf;filename=${base}")
+  [[ -n "$title" ]] && form+=(--form-string "title=$title")
+  [[ -n "$CORRESPONDENT_ID" ]] && form+=(--form-string "correspondent=$CORRESPONDENT_ID")
+  [[ -n "$DOCUMENT_TYPE_ID" ]] && form+=(--form-string "document_type=$DOCUMENT_TYPE_ID")
+  local id
+  for id in "${TAG_IDS[@]+"${TAG_IDS[@]}"}"; do form+=(--form-string "tags=$id"); done
+
+  http_code="$(api_curl --output "$BODY_FILE" --write-out '%{http_code}' \
+      --request POST "${form[@]}" "$PAPERLESS_URL/api/documents/post_document/" || true)"
+  resp="$(cat "$BODY_FILE")"; rm -f -- "$BODY_FILE"; BODY_FILE=""
+
+  case "$http_code" in
+    200|201)
+      task_id="$(tr -d '"' <<<"$resp")"
+      log INFO "Uploaded $base (task $task_id)."
+      wait_for_task "$task_id" || true
+      return 0 ;;
+    401) log ERROR "401 Unauthorized for $base: token wrong, revoked, or the scanner user is inactive."; UPLOAD_RESULT=auth ;;
+    403) log ERROR "403 Forbidden for $base: the scanners group lacks Add on Document, or a proxy blocked it."; UPLOAD_RESULT=auth ;;
+    400)
+      if grep -qi 'duplicate' <<<"$resp"; then UPLOAD_RESULT=duplicate; log WARN "Paperless rejected $base as a duplicate."
+      else log ERROR "400 Bad Request for $base: $(head -c 300 <<<"$resp")"; UPLOAD_RESULT=retry; fi ;;
+    413) log ERROR "413 for $base: too large. Raise client_max_body_size on the reverse proxy (for example Nginx Proxy Manager)."; UPLOAD_RESULT=retry ;;
+    000) log ERROR "Could not reach $PAPERLESS_URL while uploading $base."; UPLOAD_RESULT=retry ;;
+    *)   log ERROR "HTTP $http_code for $base: $(head -c 300 <<<"$resp")"; UPLOAD_RESULT=retry ;;
+  esac
+  return 1
+}
+
+move_unique() {
+  local src="$1" dir="$2" base dest
+  mkdir -p "$dir"
+  chmod 700 "$dir" 2>/dev/null || true
+  base="$(basename "$src")"
+  dest="$dir/$base"
+  [[ -e "$dest" ]] && dest="$dir/${base%.pdf}-$(date +%H%M%S).pdf"
+  mv -- "$src" "$dest"
+  printf '%s\n' "$dest"
+}
+
+finish_local() {
+  local f="$1" dest
+  case "$AFTER_UPLOAD" in
+    delete) rm -f -- "$f"; log INFO "Deleted local copy $(basename "$f") after upload." ;;
+    keep)   log INFO "Left $(basename "$f") in place (--after keep)." ;;
+    *)      dest="$(move_unique "$f" "$SENT_DIR")"; log INFO "Moved to $dest" ;;
+  esac
+}
+
+is_complete_pdf() {
+  local f="$1"
+  [[ "$(head -c 5 "$f" 2>/dev/null)" == "%PDF-" ]] || return 1
+  grep -q '%%EOF' < <(tail -c 1024 "$f" 2>/dev/null) || return 1
+}
+
+set_dirs_from_file() {
+  local pdf="$1" dir
+  dir="$(dirname -- "$pdf")"
+  SCAN_OUTPUT_DIR="$(cd "$dir" && pwd)"
+  SENT_DIR="$SCAN_OUTPUT_DIR/$SENT_SUBDIR"
+  DUP_DIR="$SCAN_OUTPUT_DIR/$DUP_SUBDIR"
+}
+
+MODE=run
+FILE=""
+TITLE=""
+while (( $# )); do
+  case "$1" in
+    --dry-run) MODE=dry ;;
+    --check) MODE=check ;;
+    --status) MODE=status ;;
+    --file) [[ $# -ge 2 ]] || { echo "--file needs a path" >&2; exit 1; }; MODE="file"; FILE="$2"; shift ;;
+    --title) [[ $# -ge 2 ]] || { echo "--title needs text" >&2; exit 1; }; TITLE="$2"; shift ;;
+    --tags) [[ $# -ge 2 ]] || { echo "--tags needs names" >&2; exit 1; }; UPLOAD_TAGS="$2"; shift ;;
+    --correspondent) [[ $# -ge 2 ]] || { echo "--correspondent needs a name" >&2; exit 1; }; UPLOAD_CORRESPONDENT="$2"; shift ;;
+    --document-type) [[ $# -ge 2 ]] || { echo "--document-type needs a name" >&2; exit 1; }; UPLOAD_DOCUMENT_TYPE="$2"; shift ;;
+    --after) [[ $# -ge 2 ]] || { echo "--after needs archive, delete or keep" >&2; exit 1; }; AFTER_UPLOAD="$(normalize_after "$2")"; shift ;;
+    -h|--help) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "Unknown option: $1" >&2; exit 1 ;;
+  esac
+  shift
+done
+case "$AFTER_UPLOAD" in archive|delete|keep) ;; *) echo "AFTER_UPLOAD/--after must be archive, delete or keep" >&2; exit 1 ;; esac
+
+mkdir -p "$STATE_DIR"
+touch "$LOG_FILE"
+
+if [[ "$MODE" == "status" ]]; then
+  for d in "$SCAN_OUTPUT_DIR" "$SENT_DIR" "$DUP_DIR"; do
+    n=0; [[ -d "$d" ]] && n="$(find "$d" -maxdepth 1 -type f -iname '*.pdf' | wc -l)"
+    printf '%4d PDF(s)  %s\n' "$n" "$d"
+  done
+  exit 0
+fi
+
+if [[ "$MODE" == "check" ]]; then
+  rc=0
+  for p in curl jq; do
+    if command -v "$p" >/dev/null; then log INFO "found $p"
+    else log ERROR "missing $p (install with: sudo pacman -S $p)"; rc=1
+    fi
+  done
+  if [[ -d "$SCAN_OUTPUT_DIR" ]]; then
+    log INFO "output folder: $SCAN_OUTPUT_DIR"
+  else
+    log WARN "output folder $SCAN_OUTPUT_DIR does not exist yet (the plugin creates it on the first scan)"
+  fi
+  if [[ "$rc" -eq 0 && -f "$PAPERLESS_TOKEN_FILE" ]]; then
+    load_token
+    code="$(api_curl --output /dev/null --write-out '%{http_code}' "$PAPERLESS_URL/api/" || true)"
+    case "$code" in
+      200) log INFO "Paperless API reachable at $PAPERLESS_URL and token accepted." ;;
+      401) log ERROR "Paperless reachable but the token was rejected (401)."; rc=1 ;;
+      403) log ERROR "Paperless reachable but access forbidden (403)."; rc=1 ;;
+      000) log ERROR "Could not reach $PAPERLESS_URL."; rc=1 ;;
+      *)   log ERROR "Paperless check returned HTTP $code from $PAPERLESS_URL/api/"; rc=1 ;;
+    esac
+  elif [[ ! -f "$PAPERLESS_TOKEN_FILE" ]]; then
+    log WARN "No token file at $PAPERLESS_TOKEN_FILE yet."
+  fi
+  exit "$rc"
+fi
+
+if [[ "$MODE" == "file" ]]; then
+  [[ -f "$FILE" ]] || die "File not found: $FILE"
+  is_complete_pdf "$FILE" || die "Not a complete PDF: $FILE"
+  need curl "Install it with: sudo pacman -S curl"
+  need jq "Install it with: sudo pacman -S jq"
+  set_dirs_from_file "$FILE"
+  exec 9>"$LOCK_FILE"
+  if ! flock -w "$LOCK_WAIT" 9; then
+    log WARN "Another upload run is busy; leaving $(basename "$FILE") for a later retry."
+    exit 4
+  fi
+  [[ -f "$FILE" ]] || { log INFO "$FILE is already handled."; exit 0; }
+  load_token
+  resolve_tags
+  resolve_metadata
+  mkdir -p "$SENT_DIR" "$DUP_DIR"
+  key="$(attempt_key "$FILE")"
+  UPLOAD_RESULT=""
+  upload_pdf "$FILE" "$TITLE" || true
+  case "$UPLOAD_RESULT" in
+    ok) finish_local "$FILE"; attempt_clear "$key"; exit 0 ;;
+    duplicate)
+      dest="$(move_unique "$FILE" "$DUP_DIR")"; attempt_clear "$key"
+      log WARN "Moved to $dest (already in Paperless)."
+      exit 0 ;;
+    *)
+      log ERROR "Upload of $(basename "$FILE") failed; left in place for retry."
+      exit 3 ;;
+  esac
+fi
+
+[[ -d "$SCAN_OUTPUT_DIR" ]] || { log INFO "Output folder $SCAN_OUTPUT_DIR does not exist yet; nothing to do."; exit 0; }
+
+if [[ "$AFTER_UPLOAD" == "keep" ]]; then
+  log WARN "AFTER_UPLOAD=keep would upload the same file again on every run; archiving to $SENT_SUBDIR/ instead."
+  AFTER_UPLOAD=archive
+fi
+exec 9>"$LOCK_FILE"
+if ! flock -n 9; then
+  log INFO "Another upload run is in progress; leaving it to finish."
+  exit 0
+fi
+
+mapfile -d '' candidates < <(find "$SCAN_OUTPUT_DIR" -maxdepth 1 -type f -iname '*.pdf' -print0 | sort -z)
+(( ${#candidates[@]} )) || exit 0
+
+now="$(date +%s)"
+todo=()
+for f in "${candidates[@]}"; do
+  age=$(( now - $(stat -c %Y "$f") ))
+  if (( age < SETTLE_SECONDS )); then
+    log INFO "Skipping $(basename "$f") for now: modified ${age}s ago."
+    continue
+  fi
+  if ! is_complete_pdf "$f"; then
+    log WARN "Skipping $(basename "$f"): not a complete PDF (missing header or %%EOF)."
+    continue
+  fi
+  todo+=("$f")
+done
+(( ${#todo[@]} )) || exit 0
+
+if [[ "$MODE" == "dry" ]]; then
+  for f in "${todo[@]}"; do printf 'would upload: %s\n' "$f"; done
+  exit 0
+fi
+
+need curl "Install it with: sudo pacman -S curl"
+need jq "Install it with: sudo pacman -S jq"
+load_token
+resolve_tags
+resolve_metadata
+mkdir -p "$SENT_DIR" "$DUP_DIR"
+
+failed=0
+for f in "${todo[@]}"; do
+  key="$(attempt_key "$f")"
+  n="$(attempt_count "$key")"
+  last="$(attempt_last "$key")"
+  if ! retry_due "$n" "$last"; then
+    continue
+  fi
+  UPLOAD_RESULT=""
+  upload_pdf "$f" || true
+  case "$UPLOAD_RESULT" in
+    ok)
+      finish_local "$f"
+      attempt_clear "$key" ;;
+    duplicate)
+      dest="$(move_unique "$f" "$DUP_DIR")"
+      attempt_clear "$key"
+      log WARN "Moved to $dest (already in Paperless; delete it if that is right)." ;;
+    auth)
+      failed=1
+      log ERROR "Stopping this run; fix the token or permissions, then retry."
+      break ;;
+    *)
+      failed=1
+      attempt_record "$key" "$((n + 1))"
+      log ERROR "Kept $(basename "$f") in $SCAN_OUTPUT_DIR for retry (attempt $((n + 1)))." ;;
+  esac
+done
+
+(( failed )) && exit 3
+exit 0

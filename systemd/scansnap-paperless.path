@@ -1,0 +1,12 @@
+[Unit]
+Description=Watch the ScanSnap output folder for PDFs left for Paperless upload
+
+[Path]
+# The plugin builds each PDF in its cache and moves it into this folder in one
+# step, so the file is complete when seen. Change this path if outputDir is not
+# the default ~/Documents/ScanSnap.
+PathChanged=%h/Documents/ScanSnap
+Unit=scansnap-paperless.service
+
+[Install]
+WantedBy=default.target
