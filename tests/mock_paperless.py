@@ -32,6 +32,7 @@ class State:
         self.post_body = os.environ.get("MOCK_POST_BODY", "")
         self.task_status = os.environ.get("MOCK_TASK_STATUS", "SUCCESS")
         self.task_result = os.environ.get("MOCK_TASK_RESULT", "Success.")
+        self.api_shape = os.environ.get("MOCK_API_SHAPE", "2").strip()
         self.uploads: list[dict] = []
         self.last_auth = ""
         self.tasks: dict[str, dict] = {}
@@ -83,9 +84,15 @@ class Handler(BaseHTTPRequestHandler):
             with STATE.lock:
                 task = STATE.tasks.get(task_id)
             if not task:
-                self._send(200, [])
+                if STATE.api_shape == "3":
+                    self._send(200, {"count": 0, "next": None, "previous": None, "results": []})
+                else:
+                    self._send(200, [])
                 return
-            self._send(200, [task])
+            if STATE.api_shape == "3":
+                self._send(200, {"count": 1, "next": None, "previous": None, "results": [task]})
+            else:
+                self._send(200, [task])
             return
         self._send(404, {"detail": "not found"})
 
@@ -118,12 +125,29 @@ class Handler(BaseHTTPRequestHandler):
                     "task_id": task_id,
                 }
             )
-            STATE.tasks[task_id] = {
-                "task_id": task_id,
-                "status": STATE.task_status,
-                "result": STATE.task_result,
-                "related_document": "99",
-            }
+            if STATE.api_shape == "3":
+                result_data = {"document_id": 4058}
+                if STATE.task_result and STATE.task_result != "Success.":
+                    result_data = {"error": STATE.task_result, "message": STATE.task_result}
+                STATE.tasks[task_id] = {
+                    "id": 5449,
+                    "task_id": task_id,
+                    "task_type": "consume_file",
+                    "trigger_source": "api_upload",
+                    "status": STATE.task_status,
+                    "status_display": STATE.task_status.title(),
+                    "result_data": result_data,
+                    "related_document_ids": [4058] if STATE.task_status.lower() in {"success", "successful"} else [],
+                    "acknowledged": False,
+                    "owner": 6,
+                }
+            else:
+                STATE.tasks[task_id] = {
+                    "task_id": task_id,
+                    "status": STATE.task_status,
+                    "result": STATE.task_result,
+                    "related_document": "99",
+                }
         self._send(200, json.dumps(task_id))
 
 
