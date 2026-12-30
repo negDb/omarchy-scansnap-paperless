@@ -14,6 +14,9 @@
 #   scansnap -q              quiet: no desktop notifications
 #   scansnap -P              machine-readable progress lines (used by the Omarchy plugin)
 #   scansnap -R 6 [-o DIR]   list the 6 newest PDFs in DIR and its subfolders (TSV), with thumbnails
+#   scansnap --paper auto|letter|legal
+#   scansnap --multifeed stop|continue|off
+#   scansnap --skip-blank on|off
 #
 # Optional Paperless-ngx upload (off unless enabled in the plugin or SCANSNAP_PAPERLESS=On):
 # after the PDF is saved, a background job posts it to Paperless. The panel starts
@@ -40,6 +43,20 @@ thumb_max_mb=${SCANSNAP_THUMB_MAX_MB:-200}     # -R: larger PDFs get no page cou
 
 out_dir=${SCANSNAP_DIR:-$HOME/Documents/ScanSnap}
 source="ADF Duplex" mode=Color res=300 name="" open=0 force_mode="" lang=eng quiet=0 progress=0 recent=0
+paper="" multifeed="" skip_blank=""
+cli=()
+while (($#)); do
+  case $1 in
+    --paper) paper=${2:-}; shift 2 ;;
+    --paper=*) paper=${1#*=}; shift ;;
+    --multifeed) multifeed=${2:-}; shift 2 ;;
+    --multifeed=*) multifeed=${1#*=}; shift ;;
+    --skip-blank) skip_blank=${2:-}; shift 2 ;;
+    --skip-blank=*) skip_blank=${1#*=}; shift ;;
+    *) cli+=("$1"); shift ;;
+  esac
+done
+set -- "${cli[@]}"
 while getopts "sgbr:n:o:l:OqPR:h" opt; do
   case $opt in
     s) source="ADF Front" ;;
@@ -252,10 +269,100 @@ room_kb() { echo $(( budget_mb * 1024 - $(du -sk "$tmp" 2>/dev/null | cut -f1) )
 # file can't take more than the job has left. As a backstop, nothing exceeds the budget.
 ulimit -f $(( budget_mb * 1024 ))
 
-# The scanner is held to a letter-size page (its default), so the largest page it can
-# send is known: an uncompressed PNM of 8.5 x 11 in at this resolution and mode.
+# Paper size, multifeed and blank-skip. Flags win; otherwise the plugin settings.
+plugin_setting() {
+  local key=$1 def=$2 v=""
+  if command -v omarchy >/dev/null; then
+    v=$(omarchy bar get io.github.negdb.scansnap-paperless "$key" 2>/dev/null || true)
+  fi
+  [[ -n ${v//[[:space:]]/} ]] || v=$def
+  printf '%s\n' "$v"
+}
+[[ -n $paper ]] || paper=$(plugin_setting paperSize Auto)
+[[ -n $multifeed ]] || multifeed=$(plugin_setting multifeed Stop)
+[[ -n $skip_blank ]] || skip_blank=$(plugin_setting skipBlankPages Off)
+paper=${paper,,}; multifeed=${multifeed,,}; skip_blank=${skip_blank,,}
+case $paper in auto|letter|legal) ;; *) paper=auto ;; esac
+case $multifeed in stop|continue|off) ;; *) multifeed=stop ;; esac
+case $skip_blank in on|yes|1|true) skip_blank=on ;; *) skip_blank=off ;; esac
+
+opt_cache_dir=$(private_dir "$root/options") || fail "Can't use the scanner option cache"
+opt_key=$(printf '%s' "$dev" | sha256sum | cut -c1-32)
+opt_cache="$opt_cache_dir/$opt_key"
+if [[ ! -s $opt_cache ]]; then
+  run 15 scanimage -d "$dev" -A >"$opt_cache.tmp" 2>/dev/null || true
+  if [[ -s $opt_cache.tmp ]]; then mv -f "$opt_cache.tmp" "$opt_cache"
+  else rm -f "$opt_cache.tmp"
+  fi
+fi
+
+# has_dev_opt NAME: the cached -A listing reports NAME. Double-feed detectors
+# show as inactive until --df-action is set, so those still count as present.
+has_dev_opt() {
+  local opt=$1 line
+  [[ -s $opt_cache ]] || return 1
+  line=$(grep -E "^[[:space:]]*${opt}(\\[|=|[[:space:]])" "$opt_cache" | head -n 1 || true)
+  [[ -n $line ]] || return 1
+  if [[ $line == *'[inactive]'* && $opt != --df-* ]]; then return 1; fi
+  return 0
+}
+page_height_max=279.364
+if has_dev_opt --page-height; then
+  page_height_max=$(sed -n 's/.*--page-height 0\.\.\([0-9.][0-9.]*\)mm.*/\1/p' "$opt_cache" | head -n 1)
+  [[ $page_height_max =~ ^[0-9]+(\.[0-9]+)?$ ]] || page_height_max=279.364
+fi
+page_height=279.364
+case $paper in
+  auto) page_height=$page_height_max ;;
+  legal) page_height=355.6 ;;
+  *) page_height=279.364 ;;
+esac
+awk -v h="$page_height" -v m="$page_height_max" 'BEGIN{exit !(h+0 > m+0)}' && page_height=$page_height_max
+
+scan_opts=(--source "$source" --mode "$mode" --resolution "$res")
+has_dev_opt --page-width && scan_opts+=(--page-width 215.872)
+if has_dev_opt --page-height; then
+  scan_opts+=(--page-height "$page_height")
+  has_dev_opt -y && scan_opts+=(-y "$page_height")
+fi
+has_dev_opt --ald && scan_opts+=(--ald=yes)
+has_dev_opt --swdeskew && scan_opts+=(--swdeskew=yes)
+has_dev_opt --swcrop && scan_opts+=(--swcrop=yes)
+has_dev_opt --swdespeck && scan_opts+=(--swdespeck=1)
+if has_dev_opt --swskip; then
+  if [[ $skip_blank == on ]]; then scan_opts+=(--swskip=5)
+  else scan_opts+=(--swskip=1)
+  fi
+fi
+# Stop leaves the backend default, which is the current abort-on-multifeed behaviour.
+# Continue keeps thickness and length checks, but the feeder carries on.
+# Off keeps Continue and turns those checks off, so a thick or uneven page does not abort.
+if [[ $multifeed != stop ]] && has_dev_opt --df-action; then
+  scan_opts+=(--df-action Continue)
+  if [[ $multifeed == continue ]]; then
+    has_dev_opt --df-thickness && scan_opts+=(--df-thickness=yes)
+    has_dev_opt --df-length && scan_opts+=(--df-length=yes)
+  else
+    has_dev_opt --df-thickness && scan_opts+=(--df-thickness=no)
+    has_dev_opt --df-length && scan_opts+=(--df-length=no)
+    has_dev_opt --df-skew && scan_opts+=(--df-skew=no)
+  fi
+fi
+
+if [[ ${SCANSNAP_DUMP_SCAN_ARGS:-} == 1 ]]; then
+  rm -rf "$tmp"
+  printf '%s\n' "${scan_opts[*]}"
+  exit 0
+fi
+[[ -s $opt_cache ]] || fail "Could not read scanner options"
+
+# The largest page the scanner can send is an uncompressed PNM of 8.5 in by the
+# chosen page height at this resolution and mode.
 case $mode in Color) bits=24 ;; Gray) bits=8 ;; *) bits=1 ;; esac
-page_kb=$(( ((res * 17 + 1) / 2 + 1) * (res * 11 + 1) * bits / 8 / 1024 + 64 ))
+page_kb=$(awk -v res="$res" -v hmm="$page_height" -v bits="$bits" 'BEGIN{
+  hin = hmm / 25.4
+  printf "%d", int((res * 8.5 + 1) * (res * hin + 1) * bits / 8 / 1024 + 64)
+}')
 ((page_kb <= budget_mb * 1024)) || { rm -rf "$tmp"; fail "Not enough free disk space for one page at ${res} dpi"; }
 
 # Whole-job deadline: a watchdog in the background stops this script. Its output is
@@ -280,22 +387,36 @@ trap on_term TERM INT
 
 emit "status scanning"
 say "Scanning ($source, $mode, ${res} dpi)..."
-mkfifo "$tmp/pages"
+: >"$tmp/scan.err"
+n=0 over="" rc=0 batch_start=1 scan_try=0
 # Each page file is capped at the largest page; the loop below stops the feeder before
 # a page that might not fit in what is left of the budget can start.
-( ulimit -f "$page_kb" && exec timeout --kill-after=5 "$scan_deadline" scanimage -d "$dev" --source "$source" \
-  --mode "$mode" --resolution "$res" --page-width 215.872 --page-height 279.364 --ald=yes --swdeskew=yes --swcrop=yes --swdespeck=1 --swskip=1 \
-  --format=pnm --batch="$tmp/p%03d.pnm" --batch-print ) >"$tmp/pages" 2>"$tmp/scan.err" &
-scan_pid=$!
-n=0 over=""
-while IFS= read -r _; do
-  n=$((n + 1)); emit "page $n"
-  if ((n >= max_pages)); then over="Stopped at $max_pages pages (the limit for one scan)"; fi
-  # The page being scanned now is at most page_kb, so stop unless that much is still free.
-  if [[ -z $over ]] && (( $(room_kb) < page_kb )); then over=$over_msg; fi
-  if [[ -n $over ]]; then kill -TERM "$scan_pid" 2>/dev/null; break; fi
-done <"$tmp/pages"
-rc=0; wait "$scan_pid" || rc=$?
+# Continue/Off ask the feeder to keep going after a double feed. If the backend still
+# returns jammed, resume the batch at the next page so the rest of the stack is scanned.
+while true; do
+  scan_try=$((scan_try + 1))
+  rm -f "$tmp/pages"
+  mkfifo "$tmp/pages"
+  ( ulimit -f "$page_kb" && exec timeout --kill-after=5 "$scan_deadline" scanimage -d "$dev" "${scan_opts[@]}" \
+    --format=pnm --batch="$tmp/p%03d.pnm" --batch-start="$batch_start" --batch-print ) >"$tmp/pages" 2>>"$tmp/scan.err" &
+  scan_pid=$!
+  while IFS= read -r _; do
+    n=$((n + 1)); emit "page $n"
+    if ((n >= max_pages)); then over="Stopped at $max_pages pages (the limit for one scan)"; fi
+    # The page being scanned now is at most page_kb, so stop unless that much is still free.
+    if [[ -z $over ]] && (( $(room_kb) < page_kb )); then over=$over_msg; fi
+    if [[ -n $over ]]; then kill -TERM "$scan_pid" 2>/dev/null; break; fi
+  done <"$tmp/pages"
+  rc=0; wait "$scan_pid" || rc=$?
+  [[ -n $over ]] && break
+  ((rc == 124 || rc == 137)) && break
+  if [[ $multifeed != stop ]] && ((scan_try < 4 && n > 0 && n < max_pages)) \
+    && grep -qiE 'jammed|double feed' "$tmp/scan.err"; then
+    batch_start=$((n + 1))
+    continue
+  fi
+  break
+done
 [[ -n $over ]] && fail "$over"
 ((rc == 124 || rc == 137)) && fail "The scanner did not finish within $scan_deadline seconds"
 # scanimage exits 7 ("out of documents") when the feeder empties: that is success.

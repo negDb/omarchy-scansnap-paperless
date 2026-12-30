@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.negdb.scansnap-paperless",
   "name": "ScanSnap + Paperless",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "author": "negDb, based on ScanSnap by Todd A. Wood",
   "license": "MIT",
   "homepage": "https://github.com/negDb/omarchy-scansnap-paperless",
@@ -36,7 +36,10 @@
       "paperlessAutoClear": "Off",
       "paperlessClearRetention": "7 days",
       "paperlessClearDuplicates": "Off",
-      "scanButtonEnabled": "Off"
+      "scanButtonEnabled": "Off",
+      "paperSize": "Auto",
+      "multifeed": "Stop",
+      "skipBlankPages": "Off"
     },
     "schema": [
       { "key": "outputDir", "type": "path", "label": "Save scans to", "defaultValue": "~/Documents/ScanSnap" },
@@ -57,7 +60,10 @@
       { "key": "paperlessAutoClear", "type": "enum", "label": "Auto-clear sent folder", "options": ["Off", "On"], "defaultValue": "Off", "description": "Purge aged files already in sent/. Never touches unsent scans in the output folder." },
       { "key": "paperlessClearRetention", "type": "enum", "label": "Keep sent files", "options": ["Immediately", "1 day", "7 days", "30 days"], "defaultValue": "7 days", "description": "How long files stay in sent/ before auto-clear removes them." },
       { "key": "paperlessClearDuplicates", "type": "enum", "label": "Also clear duplicates folder", "options": ["Off", "On"], "defaultValue": "Off", "description": "When auto-clear is on, also purge aged files in duplicates/." },
-      { "key": "scanButtonEnabled", "type": "enum", "label": "Scan button starts scan", "options": ["Off", "On"], "defaultValue": "Off", "description": "When the scanner is found and ready, poll the hardware Scan button and start a scan with the current panel settings. Off by default. Polling stops whenever the scanner is missing, busy, or in an error state." }
+      { "key": "scanButtonEnabled", "type": "enum", "label": "Scan button starts scan", "options": ["Off", "On"], "defaultValue": "Off", "description": "When the scanner is found and ready, poll the hardware Scan button and start a scan with the current panel settings. Off by default. Polling stops whenever the scanner is missing, busy, or in an error state." },
+      { "key": "paperSize", "type": "enum", "label": "Paper size", "options": ["Auto", "Letter", "Legal"], "defaultValue": "Auto", "description": "Auto scans up to the scanner's maximum page length and lets the scanner detect the lower edge. Letter is 279.364 mm. Legal is 355.6 mm." },
+      { "key": "multifeed", "type": "enum", "label": "Multifeed", "options": ["Stop", "Continue", "Off"], "defaultValue": "Stop", "description": "Stop keeps the current abort-on-double-feed behaviour. Continue keeps scanning after a double feed. Off disables thickness and length checks and continues." },
+      { "key": "skipBlankPages", "type": "enum", "label": "Skip blank pages", "options": ["Off", "On"], "defaultValue": "Off", "description": "Off keeps the existing light blank-page discard. On discards pages with very little content." }
     ]
   }
 }

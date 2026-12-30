@@ -139,6 +139,38 @@ Item {
         value: host ? host.afterScan : "viewer"
         onChanged: function(v) { if (host) host.setAfterScan(v) }
       }
+
+      Section { text: strings ? strings.t("paperSize") : "PAPER"; height: paperGroup.height; verticalAlignment: Text.AlignVCenter }
+      ButtonGroup {
+        id: paperGroup
+        options: [{ value: "auto", label: strings ? strings.t("auto") : "Auto" }, { value: "letter", label: strings ? strings.t("letter") : "Letter" }, { value: "legal", label: strings ? strings.t("legal") : "Legal" }]
+        value: host ? host.paperSize : "auto"
+        onChanged: function(v) { if (host) host.setPaperSize(v) }
+      }
+
+      Section { text: strings ? strings.t("multifeed") : "MULTIFEED"; height: multifeedGroup.height; verticalAlignment: Text.AlignVCenter }
+      ButtonGroup {
+        id: multifeedGroup
+        options: [{ value: "stop", label: strings ? strings.t("multifeedStop") : "Stop" }, { value: "continue", label: strings ? strings.t("multifeedContinue") : "Continue" }, { value: "off", label: strings ? strings.t("off") : "Off" }]
+        value: host ? host.multifeed : "stop"
+        onChanged: function(v) { if (host) host.setMultifeed(v) }
+      }
+    }
+
+    Row {
+      width: parent.width
+      spacing: Style.space(8)
+      Label {
+        width: parent.width - skipBlankBtn.width - parent.spacing
+        anchors.verticalCenter: parent.verticalCenter
+        text: strings ? strings.t("skipBlank") : "Skip blank pages"
+        wrapMode: Text.WordWrap
+      }
+      Button {
+        id: skipBlankBtn
+        text: host && host.skipBlankOn ? (strings ? strings.t("on") : "On") : (strings ? strings.t("off") : "Off")
+        onClicked: if (host) host.setSkipBlank(!host.skipBlankOn)
+      }
     }
 
     Row {

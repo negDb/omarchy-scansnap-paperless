@@ -82,5 +82,12 @@
   "retain30": "30",
   "on": "On",
   "off": "Off",
-  "scanButton": "Scan button starts scan"
+  "scanButton": "Scan button starts scan",
+  "paperSize": "PAPER",
+  "letter": "Letter",
+  "legal": "Legal",
+  "multifeed": "MULTIFEED",
+  "multifeedStop": "Stop",
+  "multifeedContinue": "Continue",
+  "skipBlank": "Skip blank pages"
 }

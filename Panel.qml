@@ -111,6 +111,38 @@ Panel {
   readonly property string sides: sidesChoice || (String(setting("sides", "Both sides")) === "Front only" ? "front" : "both")
   readonly property string colorMode: colorChoice || ({ "Colour": "color", "Grey": "gray", "Black & white": "bw" })[String(setting("color", "Auto"))] || "auto"
   readonly property string resolution: resChoice || (String(setting("resolution", "300 dpi")).match(/^(150|300|600)/) || ["", "300"])[1]
+  property string paperChoice: ""
+  property string multifeedChoice: ""
+  property string skipBlankChoice: ""
+  readonly property string paperSize: {
+    if (paperChoice !== "") return paperChoice
+    var v = String(setting("paperSize", "Auto"))
+    return v === "Letter" ? "letter" : v === "Legal" ? "legal" : "auto"
+  }
+  readonly property string multifeed: {
+    if (multifeedChoice !== "") return multifeedChoice
+    var v = String(setting("multifeed", "Stop"))
+    return v === "Continue" ? "continue" : v === "Off" ? "off" : "stop"
+  }
+  readonly property bool skipBlankOn: {
+    if (skipBlankChoice !== "") return skipBlankChoice === "on"
+    var v = String(setting("skipBlankPages", "Off")).trim().toLowerCase()
+    return v === "on" || v === "true" || v === "1" || v === "yes"
+  }
+  function setPaperSize(v) {
+    if (v !== "auto" && v !== "letter" && v !== "legal") return
+    paperChoice = v
+    Quickshell.execDetached(["omarchy", "bar", "set", root.moduleName, "paperSize", v === "letter" ? "Letter" : v === "legal" ? "Legal" : "Auto"])
+  }
+  function setMultifeed(v) {
+    if (v !== "stop" && v !== "continue" && v !== "off") return
+    multifeedChoice = v
+    Quickshell.execDetached(["omarchy", "bar", "set", root.moduleName, "multifeed", v === "continue" ? "Continue" : v === "off" ? "Off" : "Stop"])
+  }
+  function setSkipBlank(on) {
+    skipBlankChoice = on ? "on" : "off"
+    Quickshell.execDetached(["omarchy", "bar", "set", root.moduleName, "skipBlankPages", on ? "On" : "Off"])
+  }
 
   // ------------------------------------------------------------ state
   property string scannerName: ""     // e.g. "ScanSnap S1500"
@@ -262,6 +294,7 @@ Panel {
     if (root.sides === "front") a.push("-s")
     if (root.colorMode === "gray") a.push("-g")
     else if (root.colorMode === "bw") a.push("-b")
+    a.push("--paper", root.paperSize, "--multifeed", root.multifeed, "--skip-blank", root.skipBlankOn ? "on" : "off")
     return a
   }
 
@@ -641,7 +674,7 @@ Panel {
     title: "ScanSnap + Paperless"
     color: "#1a1b26"
     implicitWidth: 552
-    implicitHeight: 720
+    implicitHeight: 820
     minimumSize: Qt.size(500, 520)
 
     onVisibleChanged: if (!visible) root.windowOpen = false
