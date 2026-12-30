@@ -3,7 +3,7 @@
 One-button document scanning from the Omarchy bar for Fujitsu ScanSnap and fi-series
 scanners, with the clean-up ScanSnap Manager does on Windows:
 
-- duplex scanning, with blank backs removed
+- duplex scanning; blank pages are kept unless Skip blank pages is on
 - deskew, crop to the paper, despeckle
 - automatic colour: pages without colour are stored as grey
 - auto-rotation of pages fed upside down or sideways
@@ -196,7 +196,7 @@ On the iX500, with colour, 300 dpi and duplex, the choices produce these
 | Multifeed **Stop** (default) | no `--df-action` (same abort-on-double-feed behaviour as before) |
 | Multifeed **Continue** | `--df-action Continue --df-thickness=yes --df-length=yes` |
 | Multifeed **Off** | `--df-action Continue --df-thickness=no --df-length=no --df-skew=no` |
-| Skip blank **Off** (default) | `--swskip=1` |
+| Skip blank **Off** (default) | no `--swskip` |
 | Skip blank **On** | `--swskip=5` |
 
 Auto raises the page height to the device maximum so legal and other long pages

@@ -111,7 +111,10 @@ assert_has "$args" "-y 876.695" "default Auto sets scan height to match"
 assert_has "$args" "--ald=yes" "default Auto enables automatic length detection"
 assert_has "$args" "--swcrop=yes" "default Auto keeps software crop as a fallback"
 assert_lacks "$args" "--df-action" "default multifeed leaves the backend default (Stop behaviour)"
-assert_has "$args" "--swskip=1" "default skip-blank keeps the existing light blank discard"
+assert_lacks "$args" "--swskip=1" "default skip-blank Off does not pass --swskip=1"
+if [[ $args == *"--swskip"* ]]; then fail "default skip-blank Off passes no --swskip (got: $args)"
+else pass "default skip-blank Off passes no --swskip"
+fi
 assert_eq "$(grep -c -- ' -A' "$MOCK_LOG" || true)" "1" "probes device options once"
 
 args="$(dump_args)"
@@ -150,7 +153,9 @@ assert_has "$args" "--page-height 876.695" "minimal device still gets Auto page 
 assert_lacks "$args" "--ald=yes" "minimal device is not passed --ald"
 assert_lacks "$args" "--df-action" "minimal device is not passed --df-action"
 assert_lacks "$args" "--swcrop=yes" "minimal device is not passed --swcrop"
-assert_lacks "$args" "--swskip" "minimal device is not passed --swskip"
+if [[ $args == *"--swskip"* ]]; then fail "minimal device is not passed --swskip (got: $args)"
+else pass "minimal device is not passed --swskip"
+fi
 
 echo
 echo "$PASS passed, $FAIL failed"

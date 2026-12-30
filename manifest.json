@@ -63,7 +63,7 @@
       { "key": "scanButtonEnabled", "type": "enum", "label": "Scan button starts scan", "options": ["Off", "On"], "defaultValue": "Off", "description": "When the scanner is found and ready, poll the hardware Scan button and start a scan with the current panel settings. Off by default. Polling stops whenever the scanner is missing, busy, or in an error state." },
       { "key": "paperSize", "type": "enum", "label": "Paper size", "options": ["Auto", "Letter", "Legal"], "defaultValue": "Auto", "description": "Auto scans up to the scanner's maximum page length and lets the scanner detect the lower edge. Letter is 279.364 mm. Legal is 355.6 mm." },
       { "key": "multifeed", "type": "enum", "label": "Multifeed", "options": ["Stop", "Continue", "Off"], "defaultValue": "Stop", "description": "Stop keeps the current abort-on-double-feed behaviour. Continue keeps scanning after a double feed. Off disables thickness and length checks and continues." },
-      { "key": "skipBlankPages", "type": "enum", "label": "Skip blank pages", "options": ["Off", "On"], "defaultValue": "Off", "description": "Off keeps the existing light blank-page discard. On discards pages with very little content." }
+      { "key": "skipBlankPages", "type": "enum", "label": "Skip blank pages", "options": ["Off", "On"], "defaultValue": "Off", "description": "Off keeps every page, including nearly blank pages. On discards pages with very little content." }
     ]
   }
 }
