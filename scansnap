@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # scansnap — ScanSnap-style scanning for Fujitsu ScanSnap / fi-series scanners on Linux.
-# Duplex, 300 dpi colour, deskew + crop, blank-page removal, automatic grey for
+# Duplex, 300 dpi colour, deskew + crop, optional blank-page skip, automatic grey for
 # pages with no colour, auto-rotation, and a searchable PDF (OCR).
 #
 #   scansnap                 scan the feeder into one searchable PDF
@@ -329,10 +329,10 @@ has_dev_opt --ald && scan_opts+=(--ald=yes)
 has_dev_opt --swdeskew && scan_opts+=(--swdeskew=yes)
 has_dev_opt --swcrop && scan_opts+=(--swcrop=yes)
 has_dev_opt --swdespeck && scan_opts+=(--swdespeck=1)
-if has_dev_opt --swskip; then
-  if [[ $skip_blank == on ]]; then scan_opts+=(--swskip=5)
-  else scan_opts+=(--swskip=1)
-  fi
+# Off leaves blank-page discard unset, so a near-blank page with a signature
+# or a check stub is kept. On discards pages with very little dark content.
+if [[ $skip_blank == on ]] && has_dev_opt --swskip; then
+  scan_opts+=(--swskip=5)
 fi
 # Stop leaves the backend default, which is the current abort-on-multifeed behaviour.
 # Continue keeps thickness and length checks, but the feeder carries on.
