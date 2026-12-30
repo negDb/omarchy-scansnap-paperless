@@ -10,7 +10,7 @@ Item {
   property var host: null
   property var strings: null
   implicitHeight: column.implicitHeight
-  implicitWidth: 440
+  implicitWidth: 520
 
   component Label: Text {
     textFormat: Text.PlainText

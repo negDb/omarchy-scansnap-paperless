@@ -479,7 +479,7 @@ Panel {
     open: root.opened
     centerOnBar: false
     focusTarget: panel.loadedContent
-    contentWidth: panel.fittedContentWidth(Style.space(440))
+    contentWidth: panel.fittedContentWidth(Style.space(520))
     contentHeight: panel.fittedContentHeight(panel.loadedContentHeight)
 
     content: PanelKeyCatcher {
@@ -504,9 +504,9 @@ Panel {
     visible: root.windowOpen
     title: "ScanSnap + Paperless"
     color: "#1a1b26"
-    implicitWidth: 480
+    implicitWidth: 552
     implicitHeight: 720
-    minimumSize: Qt.size(420, 520)
+    minimumSize: Qt.size(500, 520)
 
     onVisibleChanged: if (!visible) root.windowOpen = false
     onClosed: root.closeWindow()
